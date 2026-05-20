@@ -208,11 +208,13 @@
             body: data,
           });
           const json = await res.json().catch(() => ({}));
+          console.log("web3forms response:", res.status, json);
           if (res.ok && json.success) {
             form.style.display = "none";
             line2El.textContent = "thank you. your application has been received.";
           } else {
-            status.textContent = "something went wrong. please email it directly to elanmroth@gmail.com.";
+            const reason = json && json.message ? json.message : `status ${res.status}`;
+            status.textContent = "error: " + reason + ". please email it directly to elanmroth@gmail.com.";
             status.className = "status error";
             submit.disabled = false;
           }
