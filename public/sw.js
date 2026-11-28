@@ -29,10 +29,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
 
-  // /dojo/ and /formality/ are separate apps with their own service workers.
+  // /dojo/, /formality/ and /sleeper/ are separate apps with their own service workers.
   // Keep their HTML and assets out of STRUM's offline shell/cache.
   if (url.pathname.startsWith("/dojo/") || url.pathname === "/formality" ||
-      url.pathname.startsWith("/formality/")) return;
+      url.pathname.startsWith("/formality/") || url.pathname === "/sleeper" ||
+      url.pathname.startsWith("/sleeper/")) return;
 
   if (event.request.mode === "navigate") {
     event.respondWith((async () => {
