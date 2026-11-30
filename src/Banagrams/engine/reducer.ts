@@ -1,7 +1,7 @@
 import type { Action, GameState, RemoteBoard } from "./types";
 import { setSelection, clearSelection } from "./selection";
 import { beginDrag, dragUpdate, endDrag, beginMarquee, updateMarquee, endMarquee } from "./drag";
-import { drawTiles, dumpTiles, moveTile, placeTile, moveTiles, peel, returnTileToRack, giveLetters, applyDump, shuffleRack, removeTileFromRack } from "./tiles";
+import { drawTiles, moveTile, placeTile, moveTiles, returnTileToRack, giveLetters, applyDump, shuffleRack, removeTileFromRack } from "./tiles";
 import type { GameOptions } from "./types";
 import { centerBoard } from "./center";
 
@@ -34,24 +34,18 @@ export function reducer(state: GameState, action: Action): GameState {
     case "MARQUEE_UPDATE": return updateMarquee(state, action.mouse);
     case "MARQUEE_END":    return endMarquee(state);
     case "DRAW":           return drawTiles(state, action.count);
-    case "PEEL":           return peel(state)
     case "PLACE_TILE":     return placeTile(state, action.tileId, action.pos);
     case "MOVE_TILE":      return moveTile(state, action.tileId, action.pos);
     case "MOVE_TILES":     return moveTiles(state, action.tileIds, action.delta);
     case "RETURN_TO_RACK": return returnTileToRack(state, action.tileId);
     case "SHUFFLE_RACK":   return shuffleRack(state);
     case "CENTER_BOARD":   return centerBoard(state);
-    case "DUMP_TILE": {
-      if (state.bag.length < 3) return state;
-      return dumpTiles(state, [action.tileId]);
-    }
-    case "DUMP_SELECTED": {
-      if (state.bag.length < 3) return state;
-      return dumpTiles(state, Object.keys(state.selection));
-    }
-    case "APPLY_DUMP": {
-      if (state.bag.length < 3) return state;
-      return applyDump(state, action.tileIds, action.newLetters);
+    // The bag-size rule is enforced by the dumpAndDraw transaction; a successful transaction is always applied
+    // (re-checking the possibly stale local bag here used to drop the drawn letters).
+    case "APPLY_DUMP":     return applyDump(state, action.tileIds, action.newLetters);
+    case "SELF_RESTORE": {
+      const rack = action.rack.filter((id) => action.tiles[id]);
+      return { ...state, tiles: { ...action.tiles }, rack, selection: {}, drag: { kind: "none" } };
     }
     case "REQUESTS_SET": {
       return { ...state, requests: { ...action.requests } };

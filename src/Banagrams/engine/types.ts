@@ -123,6 +123,7 @@ export type Action =
   | { type: "BAG_SET"; bag: string[] }
   | { type: "STATUS_SET"; status: GameStatus }
   | { type: "ADD_LETTERS"; letters: string[] }
+  | { type: "SELF_RESTORE"; tiles: TilesById; rack: TileId[] }
 
   // selection
   | { type: "SELECT_SET"; tileIds: TileId[] }
@@ -130,7 +131,6 @@ export type Action =
 
   // draw / bag
   | { type: "DRAW"; count: number }
-  | { type: "PEEL" }
 
   // board placement/moves
   | { type: "PLACE_TILE"; tileId: TileId; pos: Coord }
@@ -151,8 +151,6 @@ export type Action =
 
   // board ops
   | { type: "CENTER_BOARD" }
-  | { type: "DUMP_SELECTED" }
-  | { type: "DUMP_TILE"; tileId: TileId }
   | { type: "APPLY_DUMP"; tileIds: TileId[]; newLetters: string[] }
 
   // requests

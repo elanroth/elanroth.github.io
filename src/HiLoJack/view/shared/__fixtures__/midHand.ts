@@ -10,10 +10,10 @@ function withPlayers(s: GameState): GameState {
   return {
     ...s,
     players: {
-      N: { uid: "uN", nickname: "Riley" },
-      E: { uid: "uE", nickname: "Sam" },
+      N: { uid: "uN", nickname: "Alice" },
+      E: { uid: "uE", nickname: "Charlie" },
       S: { uid: "uS", nickname: "You" },
-      W: { uid: "uW", nickname: "Avery" },
+      W: { uid: "uW", nickname: "Bob" },
     },
   };
 }

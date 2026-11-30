@@ -19,9 +19,20 @@ function suitStrength(hand: Card[], suit: Suit): number {
   return s;
 }
 
+const GLYPH: Record<Suit, string> = { C: "\u2663", D: "\u2666", H: "\u2665", S: "\u2660" };
+function cardStr(c: Card): string {
+  return `${c.rank}${GLYPH[c.suit]}`;
+}
+
+export type Reasoned<T> = { pick: T; reason: string };
+
 export function pickBid(state: GameState, seat: Seat): Bid {
-  if (state.phase.kind !== "bidding") return "pass";
-  if (state.phase.turn !== seat) return "pass";
+  return pickBidWithReason(state, seat).pick;
+}
+
+export function pickBidWithReason(state: GameState, seat: Seat): Reasoned<Bid> {
+  if (state.phase.kind !== "bidding") return { pick: "pass", reason: "not bidding" };
+  if (state.phase.turn !== seat) return { pick: "pass", reason: "not my turn" };
 
   // Dealer-stuck rule: dealer cannot pass after 3 passes
   const priorBids = state.phase.bids;
@@ -33,16 +44,19 @@ export function pickBid(state: GameState, seat: Seat): Bid {
   const suits: Suit[] = ["C", "D", "H", "S"];
   const strengths = suits.map((s) => suitStrength(hand, s));
   const best = Math.max(...strengths);
+  const bestSuit = suits[strengths.indexOf(best)];
+  const desc = `best suit ${GLYPH[bestSuit]} strength ${best.toFixed(1)}`;
 
   const priorNumeric = Object.values(priorBids).filter((b) => b !== "pass") as number[];
   const high = priorNumeric.length ? Math.max(...priorNumeric) : 1;
 
   // Thresholds (conservative — v0 bots will rarely bid 4 or 5)
-  if (best >= 9 && high < 4) return 4;
-  if (best >= 7 && high < 3) return 3;
-  if (best >= 5 && high < 2) return 2;
-  if (isDealerStuck) return 2;
-  return "pass";
+  if (best >= 9 && high < 4) return { pick: 4, reason: `${desc} >= 9` };
+  if (best >= 7 && high < 3) return { pick: 3, reason: `${desc} >= 7` };
+  if (best >= 5 && high < 2) return { pick: 2, reason: `${desc} >= 5` };
+  if (isDealerStuck) return { pick: 2, reason: `dealer stuck, forced 2 (${desc})` };
+  if (best >= 5) return { pick: "pass", reason: `${desc} but high bid already ${high}` };
+  return { pick: "pass", reason: `${desc} < 5` };
 }
 
 // Pick the bot's preferred trump suit (used by the opening-lead heuristic since
@@ -83,6 +97,21 @@ function currentWinnerOfPartial(trick: PlayedCard[], trump: Suit): { seat: Seat;
 }
 
 export function pickCard(state: GameState, seat: Seat): Card {
+  return pickCardWithReason(state, seat).pick;
+}
+
+function lowest(cards: Card[]): Card {
+  return [...cards].sort((a, b) => rankValue(a.rank) - rankValue(b.rank))[0];
+}
+
+// How a follow card relates to the trick: following, trumping in, or sluffing.
+function followKind(card: Card, leadSuit: Suit, trump: Suit): string {
+  if (card.suit === leadSuit) return leadSuit === trump ? "follow trump" : "follow suit";
+  if (card.suit === trump) return "trump in";
+  return "sluff";
+}
+
+export function pickCardWithReason(state: GameState, seat: Seat): Reasoned<Card> {
   if (state.phase.kind !== "playing") {
     throw new Error(`pickCard called in phase ${state.phase.kind}`);
   }
@@ -99,12 +128,17 @@ export function pickCard(state: GameState, seat: Seat): Card {
     const preferred = pickTrump(state, seat);
     const inSuit = hand.filter((c) => c.suit === preferred);
     const pool = inSuit.length > 0 ? inSuit : hand;
-    return [...pool].sort((a, b) => rankValue(b.rank) - rankValue(a.rank))[0];
+    const pick = [...pool].sort((a, b) => rankValue(b.rank) - rankValue(a.rank))[0];
+    return {
+      pick,
+      reason: `opening lead sets trump ${GLYPH[pick.suit]}: highest of strongest suit`,
+    };
   }
 
   const trump = trumpMaybe as Suit; // safe past the first-card check
   const legal = legalPlays(hand, trick, trump);
   if (legal.length === 0) throw new Error("no legal plays");
+  const only = legal.length === 1 ? " (only legal card)" : "";
 
   // 1) Leading a non-opening trick: if we hold trumps, lead the HIGHEST trump
   //    (per Elan's note "play trumps from highest to lowest"). This pulls
@@ -113,18 +147,24 @@ export function pickCard(state: GameState, seat: Seat): Card {
   if (trick.length === 0) {
     const myTrumps = legal.filter((c) => c.suit === trump);
     if (myTrumps.length > 0) {
-      return [...myTrumps].sort((a, b) => rankValue(b.rank) - rankValue(a.rank))[0];
+      const pick = [...myTrumps].sort((a, b) => rankValue(b.rank) - rankValue(a.rank))[0];
+      return { pick, reason: `lead highest trump to pull trumps${only}` };
     }
-    return [...legal].sort((a, b) => rankValue(a.rank) - rankValue(b.rank))[0];
+    return { pick: lowest(legal), reason: `no trump left, lead lowest${only}` };
   }
 
   // 2) Following: check who's currently winning the trick
   const leadSuit = trick[0].card.suit;
   const current = currentWinnerOfPartial(trick, trump);
+  const winningCard = current ? trick.find((p) => p.seat === current.seat)?.card : undefined;
 
   // If partner is currently winning, dump the lowest legal card (don't overtake them)
   if (current && teamOf(current.seat) === teamOf(seat)) {
-    return [...legal].sort((a, b) => rankValue(a.rank) - rankValue(b.rank))[0];
+    const pick = lowest(legal);
+    return {
+      pick,
+      reason: `${followKind(pick, leadSuit, trump)}, lowest — partner winning${only}`,
+    };
   }
 
   // Otherwise — opponent is winning (or no winner yet). Try to overtake with the
@@ -136,9 +176,16 @@ export function pickCard(state: GameState, seat: Seat): Card {
   const winning = candidates.filter((m) => current === null || m.strength > current.strength);
   if (winning.length > 0) {
     winning.sort((a, b) => a.strength - b.strength);
-    return winning[0].card;
+    const pick = winning[0].card;
+    const beat = winningCard ? ` to beat ${cardStr(winningCard)}` : "";
+    return {
+      pick,
+      reason: `${followKind(pick, leadSuit, trump)}, lowest winner${beat}${only}`,
+    };
   }
-  return [...legal].sort((a, b) => rankValue(a.rank) - rankValue(b.rank))[0];
+  const pick = lowest(legal);
+  const vs = winningCard ? `can't beat ${cardStr(winningCard)}` : "can't win";
+  return { pick, reason: `${followKind(pick, leadSuit, trump)}, lowest — ${vs}${only}` };
 }
 
 // Top-level dispatcher: given a current state, what action (if any) should a bot
@@ -147,14 +194,23 @@ export function pickCard(state: GameState, seat: Seat): Card {
 // Returns `null` if it's not this bot's turn. The caller is responsible for
 // debouncing so this doesn't fire repeatedly on identical state.
 export function pickAction(state: GameState, seat: Seat): Action | null {
+  return pickActionWithReason(state, seat)?.action ?? null;
+}
+
+export function pickActionWithReason(
+  state: GameState,
+  seat: Seat,
+): { action: Action; reason: string } | null {
   switch (state.phase.kind) {
-    case "bidding":
+    case "bidding": {
       if (state.phase.turn !== seat) return null;
-      return { type: "BID", seat, bid: pickBid(state, seat) };
+      const r = pickBidWithReason(state, seat);
+      return { action: { type: "BID", seat, bid: r.pick }, reason: r.reason };
+    }
     case "playing": {
       const trick = state.phase.trick;
       // After 4 cards have been played, RESOLVE_TRICK advances; any bot can fire it.
-      if (trick.cards.length === 4) return { type: "RESOLVE_TRICK" };
+      if (trick.cards.length === 4) return { action: { type: "RESOLVE_TRICK" }, reason: "trick complete" };
       const turnSeat: Seat =
         trick.cards.length === 0
           ? trick.leader
@@ -162,11 +218,12 @@ export function pickAction(state: GameState, seat: Seat): Action | null {
               trick.cards[trick.cards.length - 1].seat
             ];
       if (turnSeat !== seat) return null;
-      return { type: "PLAY_CARD", seat, card: pickCard(state, seat) };
+      const r = pickCardWithReason(state, seat);
+      return { action: { type: "PLAY_CARD", seat, card: r.pick }, reason: r.reason };
     }
     case "scoring":
       // Any bot can fire the SCORE_HAND commit once.
-      if (!state.phase.applied) return { type: "SCORE_HAND" };
+      if (!state.phase.applied) return { action: { type: "SCORE_HAND" }, reason: "hand over" };
       return null;
     default:
       return null;
@@ -179,13 +236,13 @@ export function pickAction(state: GameState, seat: Seat): Action | null {
 export function nextBotAction(
   state: GameState,
   botSeats: ReadonlySet<Seat>,
-): { seat: Seat; action: Action } | null {
+): { seat: Seat; action: Action; reason: string } | null {
   if (botSeats.size === 0) return null;
   // Try each bot — for whose-turn actions, only the right seat returns non-null;
   // for global actions (RESOLVE_TRICK / SCORE_HAND), any bot will return them.
   for (const seat of botSeats) {
-    const action = pickAction(state, seat);
-    if (action) return { seat, action };
+    const r = pickActionWithReason(state, seat);
+    if (r) return { seat, action: r.action, reason: r.reason };
   }
   return null;
 }
@@ -196,8 +253,12 @@ export function botUid(gameId: string, seat: Seat): string {
   return `bot-${seat}-${gameId}`;
 }
 
+// Bots have names, not compass seats: across = Alice, left = Bob, right =
+// Charlie (as seen from South, the practice-mode human). S gets Dana online.
+export const BOT_NAMES: Record<Seat, string> = { N: "Alice", W: "Bob", E: "Charlie", S: "Dana" };
+
 export function botNickname(seat: Seat): string {
-  return `Bot ${seat}`;
+  return BOT_NAMES[seat];
 }
 
 // Re-export some engine bits so tests can use them without a separate import
