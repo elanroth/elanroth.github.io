@@ -15,6 +15,7 @@ import { ScoreBoard } from "./shared/ScoreBoard";
 import { LastTrickButton } from "./shared/LastTrickButton";
 import { relPos, rotationFor } from "./shared/orientation";
 import type { SkinProps } from "./shared/SkinProps";
+import { displayName, teamMembers, teamShort } from "./shared/names";
 
 // ---------- helpers ----------
 
@@ -37,10 +38,6 @@ const PLAYED_POS: Record<"bottom" | "top" | "left" | "right", CSSProperties> = {
   right: { left: "65%", top: "50%", transform: "translate(-50%, -50%)" },
 };
 
-// Names for display.
-function nameOf(state: GameState, seat: Seat): string {
-  return state.players[seat]?.nickname ?? seat;
-}
 
 // Returns the trump suit of the current phase if any (playing/scoring).
 function currentTrump(phase: Phase): Suit | null {
@@ -110,10 +107,12 @@ function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
 function SeatLabel({
   state,
   seat,
+  localSeat,
   highlight,
 }: {
   state: GameState;
   seat: Seat;
+  localSeat: Seat;
   highlight?: boolean;
 }) {
   return (
@@ -124,7 +123,10 @@ function SeatLabel({
           : "bg-black/40 text-white/90"
       }`}
     >
-      {nameOf(state, seat)} <span className="opacity-60">({seat})</span>
+      {displayName(state, seat, localSeat)}
+      {state.dealerSeat === seat && state.phase.kind !== "lobby" && (
+        <span className="opacity-60 normal-case"> · dealer</span>
+      )}
     </div>
   );
 }
@@ -281,7 +283,7 @@ function OpeningLeadBanner({
       <div className="text-xs uppercase tracking-wider opacity-80 text-center">
         {isPitcher
           ? `You won the bid (${state.phase.bid}). Lead a card — its suit becomes trump.`
-          : `${nameOf(state, pitcher)} (${pitcher}) is leading — their card sets trump.`}
+          : `${displayName(state, pitcher, localSeat)} is leading — their card sets trump.`}
       </div>
     </div>
   );
@@ -308,54 +310,45 @@ function NextTrickButton({
 
 function ScoringPanel({
   state,
+  localSeat,
   dispatch,
 }: {
   state: GameState;
+  localSeat: Seat;
   dispatch: SkinProps["dispatch"];
 }) {
   if (state.phase.kind !== "scoring") return null;
   const { deltas, pitcher, bid, pitcherMadeBid, applied } = state.phase;
-  const pitcherTeam = teamOf(pitcher);
+  const us = teamOf(localSeat);
+  const them = us === "NS" ? "EW" : "NS";
+  const delta = (t: "NS" | "EW") => (
+    <div className="flex flex-col items-center">
+      <div className="text-[10px] uppercase tracking-wider opacity-70">{teamShort(t, localSeat)}</div>
+      <div
+        className={`text-2xl font-bold ${
+          deltas[t] > 0 ? "text-emerald-300" : deltas[t] < 0 ? "text-rose-300" : "opacity-60"
+        }`}
+      >
+        {deltas[t] > 0 ? "+" : ""}
+        {deltas[t]}
+      </div>
+    </div>
+  );
   return (
     <div className="flex flex-col items-center gap-3 p-4 rounded-xl bg-black/60 text-white shadow-2xl border border-amber-400/30">
       <div className="text-sm uppercase tracking-wider opacity-80">Hand complete</div>
       <div className="text-xs opacity-80">
-        Pitcher: {nameOf(state, pitcher)} ({pitcher}, {pitcherTeam}) bid {bid} —{" "}
-        <span className={pitcherMadeBid ? "text-emerald-300" : "text-rose-300"}>
-          {pitcherMadeBid ? "made it" : "set"}
+        <span className={`text-base font-semibold ${pitcherMadeBid ? "text-emerald-300" : "text-rose-300"}`}>
+          {teamOf(pitcher) === teamOf(localSeat) ? "We" : "They"}{" "}
+          {pitcherMadeBid ? "made it" : "were set"}
+        </span>{" "}
+        <span className="opacity-70">
+          ({pitcher === localSeat ? "you" : displayName(state, pitcher, localSeat)} bid {bid})
         </span>
       </div>
       <div className="flex gap-6 items-center">
-        <div className="flex flex-col items-center">
-          <div className="text-[10px] uppercase tracking-wider opacity-70">N–S</div>
-          <div
-            className={`text-2xl font-bold ${
-              deltas.NS > 0
-                ? "text-emerald-300"
-                : deltas.NS < 0
-                ? "text-rose-300"
-                : "opacity-60"
-            }`}
-          >
-            {deltas.NS > 0 ? "+" : ""}
-            {deltas.NS}
-          </div>
-        </div>
-        <div className="flex flex-col items-center">
-          <div className="text-[10px] uppercase tracking-wider opacity-70">E–W</div>
-          <div
-            className={`text-2xl font-bold ${
-              deltas.EW > 0
-                ? "text-emerald-300"
-                : deltas.EW < 0
-                ? "text-rose-300"
-                : "opacity-60"
-            }`}
-          >
-            {deltas.EW > 0 ? "+" : ""}
-            {deltas.EW}
-          </div>
-        </div>
+        {delta(us)}
+        {delta(them)}
       </div>
       <button
         onClick={() =>
@@ -363,28 +356,28 @@ function ScoringPanel({
         }
         className="px-4 py-2 rounded-md bg-amber-300 text-slate-900 font-semibold shadow hover:bg-amber-200 transition"
       >
-        {applied ? "Deal next hand →" : "Apply score →"}
+        {applied ? "Next hand →" : "Apply score →"}
       </button>
     </div>
   );
 }
 
-function GameOverPanel({ state }: { state: GameState }) {
+function GameOverPanel({ state, localSeat }: { state: GameState; localSeat: Seat }) {
   if (state.phase.kind !== "gameOver") return null;
   const winners = state.phase.winner;
-  const seats = SEATS.filter((s) => teamOf(s) === winners);
-  const names = seats.map((s) => nameOf(state, s)).join(" & ");
+  const us = teamOf(localSeat);
+  const them = us === "NS" ? "EW" : "NS";
   return (
     <div className="flex flex-col items-center gap-4 p-8 rounded-2xl bg-black/70 text-white shadow-2xl border-2 border-amber-300">
       <div className="text-amber-300 text-xs uppercase tracking-[0.3em]">Game over</div>
-      <div className="text-3xl font-bold text-amber-200">{winners} wins!</div>
-      <div className="text-sm opacity-80">{names}</div>
+      <div className="text-3xl font-bold text-amber-200">{winners === us ? "We win!" : "They win!"}</div>
+      <div className="text-sm opacity-80">{teamMembers(state, winners, localSeat)}</div>
       <div className="flex gap-6 mt-2 text-sm">
         <div>
-          N–S: <span className="font-bold">{state.score.NS}</span>
+          Us: <span className="font-bold">{state.score[us]}</span>
         </div>
         <div>
-          E–W: <span className="font-bold">{state.score.EW}</span>
+          Them: <span className="font-bold">{state.score[them]}</span>
         </div>
       </div>
     </div>
@@ -415,8 +408,7 @@ function LobbyPanel({
                 p ? "bg-emerald-700/80" : "bg-slate-700/60"
               } ${s === localSeat ? "ring-2 ring-amber-300" : ""}`}
             >
-              <span className="opacity-70">{s}:</span>{" "}
-              {p ? p.nickname : <span className="opacity-60">open</span>}
+              {p ? displayName(state, s, localSeat) : <span className="opacity-60">open seat</span>}
             </div>
           );
         })}
@@ -444,7 +436,7 @@ function activeSeat(state: GameState): Seat | null {
 // ---------- main ----------
 
 export default function SkinA(props: SkinProps) {
-  const { state, localSeat, dispatch, devPhaseSwitcher } = props;
+  const { state, localSeat, dispatch, devPhaseSwitcher, hideHandResult } = props;
   const partner = partnerOf(localSeat);
   const phase = state.phase;
   const trump = currentTrump(phase);
@@ -489,15 +481,16 @@ export default function SkinA(props: SkinProps) {
       />
 
       {/* Top-left: scoreboard + (when in play) trump badge */}
-      <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
-        <ScoreBoard state={state} />
+      {/* top-14 clears the fixed SkinPicker in the corner */}
+      <div className="absolute top-14 left-3 z-30 flex items-center gap-2">
+        <ScoreBoard state={state} localSeat={localSeat} />
         {trump && <TrumpBadge suit={trump} />}
       </div>
 
       {/* Top-right: last-trick button. devPhaseSwitcher (if any) renders itself fixed
           at top-right too; we leave a margin to avoid stacking exactly atop it. */}
       <div className="absolute top-3 right-3 z-30">
-        <LastTrickButton state={state} />
+        <LastTrickButton state={state} localSeat={localSeat} />
       </div>
 
       {/* Dev phase switcher (host responsibility — we just render it). */}
@@ -505,19 +498,19 @@ export default function SkinA(props: SkinProps) {
 
       {/* Partner (top) */}
       <div className="absolute left-1/2 top-3 -translate-x-1/2 z-20 flex flex-col items-center gap-1">
-        <SeatLabel state={state} seat={seatAt.top} highlight={active === seatAt.top} />
+        <SeatLabel state={state} seat={seatAt.top} localSeat={localSeat} highlight={active === seatAt.top} />
         <PartnerHand count={handLen(seatAt.top)} />
       </div>
 
       {/* Left opponent */}
       <div className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
-        <SeatLabel state={state} seat={seatAt.left} highlight={active === seatAt.left} />
+        <SeatLabel state={state} seat={seatAt.left} localSeat={localSeat} highlight={active === seatAt.left} />
         <SideHand count={handLen(seatAt.left)} side="left" />
       </div>
 
       {/* Right opponent */}
       <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
-        <SeatLabel state={state} seat={seatAt.right} highlight={active === seatAt.right} />
+        <SeatLabel state={state} seat={seatAt.right} localSeat={localSeat} highlight={active === seatAt.right} />
         <SideHand count={handLen(seatAt.right)} side="right" />
       </div>
 
@@ -525,6 +518,13 @@ export default function SkinA(props: SkinProps) {
       <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
         <div className="relative w-[60%] h-[55%]">
           <PlayedTrick state={state} localSeat={localSeat} />
+          {/* Below the trick (not over South's played card). */}
+          <div
+            className="absolute left-1/2 -translate-x-1/2 pointer-events-auto z-20"
+            style={{ top: "calc(65% + 52px)" }}
+          >
+            <NextTrickButton state={state} dispatch={dispatch} />
+          </div>
         </div>
       </div>
 
@@ -537,15 +537,10 @@ export default function SkinA(props: SkinProps) {
           {phase.kind === "playing" && phase.trump === null && (
             <OpeningLeadBanner state={state} localSeat={localSeat} />
           )}
-          {phase.kind === "scoring" && (
-            <ScoringPanel state={state} dispatch={dispatch} />
+          {phase.kind === "scoring" && !hideHandResult && (
+            <ScoringPanel state={state} localSeat={localSeat} dispatch={dispatch} />
           )}
-          {phase.kind === "gameOver" && <GameOverPanel state={state} />}
-          {phase.kind === "playing" && (
-            <div className="mt-32">
-              <NextTrickButton state={state} dispatch={dispatch} />
-            </div>
-          )}
+          {phase.kind === "gameOver" && !hideHandResult && <GameOverPanel state={state} localSeat={localSeat} />}
         </div>
       </div>
 
@@ -559,6 +554,7 @@ export default function SkinA(props: SkinProps) {
           <SeatLabel
             state={state}
             seat={localSeat}
+            localSeat={localSeat}
             highlight={active === localSeat}
           />
         </div>

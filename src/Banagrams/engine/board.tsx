@@ -57,7 +57,8 @@ export function getValidWords(tiles: TilesById, dictionary: Set<string>): {
                                                        Number.isInteger(t.pos.x) && 
                                                        Number.isInteger(t.pos.y))
 
-  if (boardOnly.length === 0) return { valid: new Set<TileId>(), invalid: new Set<TileId>(), validBoard: true };
+  // An empty board is never a valid (peelable / Bananas-able) board.
+  if (boardOnly.length === 0) return { valid: new Set<TileId>(), invalid: new Set<TileId>(), validBoard: false };
 
   const byRow: Record<number, TileState[]> = {};
   const byCol: Record<number, TileState[]> = {};
@@ -136,6 +137,10 @@ export function getValidWords(tiles: TilesById, dictionary: Set<string>): {
     if (!valid.has(t.id) && !invalid.has(t.id)) invalid.add(t.id);
   }
 
+  // A tile can sit in one valid word and one invalid word (e.g. CAT over ATE: rows valid, columns CA/TE not),
+  // so any invalid run invalidates the whole board.
+  if (invalid.size > 0) validBoard = false;
+
   // enforce contiguity (orthogonal adjacency only)
   if (!isContiguous(boardOnly)) validBoard = false;
 
@@ -145,9 +150,7 @@ export function getValidWords(tiles: TilesById, dictionary: Set<string>): {
 export function validateBoard(tiles: TilesById, dictionary: Set<string>): boolean {
   const validation = getValidWords(tiles, dictionary)
   if (validation == null) return false
-
-  return true
-  // return validation.validBoard
+  return validation.validBoard
 }
 
 export function tilesInWorldRect(

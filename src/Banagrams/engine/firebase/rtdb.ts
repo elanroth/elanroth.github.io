@@ -1,7 +1,8 @@
-import { child, get, onValue, ref, runTransaction, set, update } from "firebase/database";
+import { get, onValue, ref, remove, runTransaction, set, update } from "firebase/database";
 import type { GameStatus, PlayerId, PlayerInfo, TilesById, GameOptions, RemoteBoard, TileId } from "../types";
 import { createBag, shuffleArray, DEFAULT_OPTIONS } from "../utils";
 import { db } from "./firebase";
+import { bananasTx, claimRequestTx, dumpTx, takeTx } from "./txLogic";
 
 const cleanSegment = (label: string, value: string) => {
   const trimmed = (value ?? "").toString().trim();
@@ -203,6 +204,22 @@ export async function updateLobbyOptions(gameId: string, actorId: string, next: 
   await update(rootRef, updates);
 }
 
+/** Look up whether `userId` holds a seat in `gameId`, for rejoining after a refresh. */
+export async function getSeatInfo(gameId: string, userId: string): Promise<{ exists: boolean; isPlayer: boolean; phase: GameStatus["phase"]; lobbyName?: string }> {
+  const [statusSnap, playerSnap, nameSnap] = await Promise.all([
+    get(ref(db, statusPath(gameId))),
+    get(ref(db, `${playersPath(gameId)}/${cleanSegment("userId", userId)}`)),
+    get(ref(db, `${gamePath(gameId)}/lobbyName`)),
+  ]);
+  const status = statusSnap.val() as GameStatus | null;
+  return {
+    exists: !!status,
+    isPlayer: playerSnap.exists(),
+    phase: status?.phase ?? "waiting",
+    lobbyName: typeof nameSnap.val() === "string" ? nameSnap.val() : undefined,
+  };
+}
+
 export async function updateLastSeen(gameId: string, userId: string): Promise<void> {
   const playerPath = `${playersPath(gameId)}/${cleanSegment("userId", userId)}`;
   logWrite("update", playerPath);
@@ -258,6 +275,32 @@ export async function createTileRequest(gameId: string, from: PlayerId, want: st
   await set(ref(db, path), payload);
 }
 
+/**
+ * Atomically claim an open request so only one player can fulfil it. Returns false if it was already
+ * accepted, rejected, expired, missing, or is the caller's own request.
+ */
+export async function claimTileRequest(gameId: string, requestId: string, claimerId: PlayerId): Promise<boolean> {
+  const path = `${requestsPath(gameId)}/${cleanSegment("requestId", requestId)}`;
+  let claimed = false;
+  logWrite("tx", path);
+  await runTransaction(ref(db, path), (curr) => {
+    const r = claimRequestTx(curr, claimerId, Date.now());
+    claimed = r.claimed;
+    return r.next;
+  }, { applyLocally: false });
+  return claimed;
+}
+
+/** Undo a claim made by `claimerId` (e.g. the tile was no longer in their rack). */
+export async function releaseTileRequest(gameId: string, requestId: string, claimerId: PlayerId): Promise<void> {
+  const path = `${requestsPath(gameId)}/${cleanSegment("requestId", requestId)}`;
+  logWrite("tx", path);
+  await runTransaction(ref(db, path), (curr) => {
+    if (!curr || curr.acceptedBy !== claimerId || curr.status !== "accepted") return curr;
+    return { ...curr, status: "open", acceptedBy: null, resolvedAt: null };
+  }, { applyLocally: false });
+}
+
 export async function resolveTileRequest(gameId: string, requestId: string, accept: boolean, acceptedBy?: PlayerId): Promise<void> {
   const path = `${requestsPath(gameId)}/${cleanSegment("requestId", requestId)}`;
   logWrite("update", path);
@@ -268,76 +311,93 @@ export async function resolveTileRequest(gameId: string, requestId: string, acce
   });
 }
 
-export async function takeFromBag(gameId: string, count: number): Promise<{ letters: string[]; bag: string[] }> {
+/**
+ * Atomically draw up to `count` letters. With `exact`, draw nothing unless all `count` are available
+ * (used by peel so a short bag never hands letters to some players and not others).
+ */
+export async function takeFromBag(gameId: string, count: number, opts?: { exact?: boolean }): Promise<{ letters: string[]; bag: string[] }> {
   if (count <= 0) return { letters: [], bag: [] };
   let drawn: string[] = [];
   const path = bagPath(gameId);
   logWrite("tx", path);
   const tx = await runTransaction(ref(db, path), (curr) => {
-    const bag: string[] = Array.isArray(curr) ? curr : [];
-    if (bag.length === 0) {
-      drawn = [];
-      return bag;
-    }
-    const take = Math.min(count, bag.length);
-    drawn = bag.slice(0, take);
-    return bag.slice(take);
+    const r = takeTx(curr, count, !!opts?.exact);
+    drawn = r.drawn;
+    return r.nextBag;
   }, { applyLocally: false });
 
   const bag = Array.isArray(tx.snapshot.val()) ? (tx.snapshot.val() as string[]) : [];
   return { letters: drawn, bag };
 }
 
-export async function dumpAndDraw(gameId: string, letters: string[]): Promise<string[]> {
-  if (letters.length === 0) return [];
-  let drawn: string[] = [];
+/**
+ * Return `letters` to the bag and draw 3 replacements each, atomically. Refuses (ok: false, bag untouched)
+ * unless the bag holds at least 3 tiles per dumped letter, so a dump can never lose or duplicate tiles.
+ */
+export async function dumpAndDraw(gameId: string, letters: string[]): Promise<{ ok: boolean; drawn: string[] }> {
+  if (letters.length === 0) return { ok: false, drawn: [] };
+  let result: { ok: boolean; drawn: string[] } = { ok: false, drawn: [] };
   const path = bagPath(gameId);
   logWrite("tx", path);
   await runTransaction(ref(db, path), (curr) => {
-    const bag: string[] = Array.isArray(curr) ? [...curr] : [];
-    bag.push(...letters);
-    shuffleArray(bag);
-    const take = Math.min(letters.length * 3, bag.length);
-    drawn = bag.slice(0, take);
-    return bag.slice(take);
+    const r = dumpTx(curr, letters);
+    result = { ok: r.ok, drawn: r.drawn };
+    return r.nextBag;
   }, { applyLocally: false });
-  return drawn;
+  return result;
 }
 
 /** Create a fresh lobby for the next game; if another player already created one, reuse it. */
 export async function ensureNextLobby(currentGameId: string, options: GameOptions, hostId: string): Promise<string> {
-  // create a candidate rematch lobby using same options; if we lose the race the lobby may remain unused
-  const { gameId: candidateId, lobbyName } = await createLobby({ ...options, hostId, lobbyName: "Rematch" });
-
   const nextPath = `${gamePath(currentGameId)}/nextLobbyId`;
-  let chosenId = candidateId;
-  try {
-    const tx = await runTransaction(ref(db, nextPath), (curr) => {
-      if (typeof curr === "string" && curr.length > 0) return curr; // someone already set it
-      return candidateId;
-    });
-    const val = tx.snapshot.val();
-    if (typeof val === "string" && val.length > 0) {
-      chosenId = val;
-    }
-  } catch {
-    // fall back to our candidate
-  }
 
-  // Record the rematch id so late joiners can follow; don't overwrite if another id already exists
+  // Read first: only create a lobby if nobody has yet.
+  const existing = (await get(ref(db, nextPath))).val();
+  if (typeof existing === "string" && existing.length > 0) return existing;
+
+  const { gameId: candidateId } = await createLobby({ ...options, hostId, lobbyName: "Rematch" });
+
+  let chosenId = candidateId;
+  const tx = await runTransaction(ref(db, nextPath), (curr) => {
+    if (typeof curr === "string" && curr.length > 0) return curr; // someone already set it
+    return candidateId;
+  });
+  const val = tx.snapshot.val();
+  if (typeof val === "string" && val.length > 0) chosenId = val;
+
   if (chosenId === candidateId) {
     try {
-      await update(ref(db, gamePath(currentGameId)), { nextLobbyId: chosenId });
       await update(ref(db, metaPath(currentGameId)), { nextLobbyId: chosenId });
+    } catch {}
+  } else {
+    // Lost a simultaneous race: delete our unused candidate so it does not linger as an orphan lobby.
+    try {
+      await remove(ref(db, gamePath(candidateId)));
+      await remove(ref(db, metaPath(candidateId)));
     } catch {}
   }
 
-  // also tag the new lobby's meta with its name if needed
-  try {
-    await update(ref(db, metaPath(chosenId)), { lobbyName: lobbyName ?? "Rematch" });
-  } catch {}
-
   return chosenId;
+}
+
+/**
+ * Call Bananas atomically: the first caller wins; a later caller gets won: false and the real winner.
+ */
+export async function claimBananas(gameId: string, winnerId: PlayerId): Promise<{ won: boolean; winnerId?: PlayerId }> {
+  const statusLoc = statusPath(gameId);
+  let outcome: { won: boolean; winnerId?: PlayerId } = { won: false };
+  logWrite("tx", statusLoc);
+  await runTransaction(ref(db, statusLoc), (curr) => {
+    const r = bananasTx(curr, winnerId, Date.now());
+    outcome = { won: r.won, winnerId: r.winnerId };
+    return r.next;
+  }, { applyLocally: false });
+  if (outcome.won) {
+    try {
+      await update(ref(db, metaPath(gameId)), { status: "banana-split" });
+    } catch {}
+  }
+  return outcome;
 }
 
 export async function setGameStatus(gameId: string, status: GameStatus): Promise<void> {

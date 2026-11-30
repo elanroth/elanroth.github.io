@@ -1,0 +1,70 @@
+import { useMemo, useRef, useState } from "react";
+import type { GameState, Seat } from "../../engine/types";
+import type { ForgeTheme } from "../forgeTheme";
+import { buildRevealModel, type RevealModel } from "./revealModel";
+import type { RevealSkin } from "./shell";
+import { usePrefersReducedMotion, useRevealStep } from "./useReveal";
+import FlipCardsReveal from "./FlipCardsReveal";
+
+// Tracks the hand-result window for a live game. The scoring state is
+// remembered so a game-ending hand can still be revealed once the phase has
+// become gameOver (which no longer carries the hand's data).
+export function useHandReveal(state: GameState, localSeat: Seat) {
+  const snapRef = useRef<GameState | null>(null);
+  if (state.phase.kind === "scoring") snapRef.current = state;
+  else if (state.phase.kind !== "gameOver") snapRef.current = null;
+  const source = state.phase.kind === "scoring" || state.phase.kind === "gameOver" ? snapRef.current : null;
+  const model = useMemo(() => (source ? buildRevealModel(source, localSeat) : null), [source, localSeat]);
+  const key = model ? `${state.gameId}:${state.randomSeed}:${model.hand}` : "";
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const visible = !!model && dismissed !== key;
+  return { model, key, visible, gameOver: state.phase.kind === "gameOver", dismiss: () => setDismissed(key) };
+}
+
+export function RevealFooter({
+  skin,
+  gameOver,
+  autoFinish,
+  onContinue,
+  onClose,
+}: {
+  skin: RevealSkin;
+  gameOver: boolean;
+  autoFinish: boolean;
+  onContinue: () => void;
+  onClose: () => void;
+}) {
+  const cls =
+    skin === "B"
+      ? "hlj-btn hlj-btn--solid"
+      : "px-4 py-2 rounded-md bg-amber-300 text-slate-900 font-semibold shadow hover:bg-amber-200 transition";
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+      <button className={cls} onClick={gameOver ? onClose : onContinue} data-testid="hlj-reveal-next">
+        {gameOver ? "Close" : "Next hand →"}
+      </button>
+      <span style={{ fontSize: 11, opacity: 0.7, color: skin === "B" ? "var(--muted)" : "rgba(255,255,255,.75)" }}>
+        {gameOver ? "" : autoFinish ? "Auto-finish is on: next hand in a moment" : "Space / Enter"}
+      </span>
+    </div>
+  );
+}
+
+// Renders the flip-cards reveal for a model, driving the step timer.
+export function RevealView({
+  model,
+  runKey,
+  skin,
+  theme,
+  footer,
+}: {
+  model: RevealModel;
+  runKey: string | number;
+  skin: RevealSkin;
+  theme: ForgeTheme;
+  footer: React.ReactNode;
+}) {
+  const reduced = usePrefersReducedMotion();
+  const [step, skip] = useRevealStep(runKey, reduced);
+  return <FlipCardsReveal model={model} step={step} reduced={reduced} skin={skin} theme={theme} onSkip={skip} footer={footer} />;
+}

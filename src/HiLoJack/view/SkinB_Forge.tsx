@@ -1,0 +1,494 @@
+// Skin B — "Forge". Elan's forge design system (paper + purple glow, white
+// surfaces with a 2px ink border and an offset purple hard shadow, accent-soft
+// section heads, Fraunces / Inter / JetBrains Mono). Same table geometry as
+// Skin A: you at the bottom, partner across, opponents left/right with rotated
+// backs. Shared components are reused with variant="forge".
+
+import { useEffect, type CSSProperties } from "react";
+import type { Card as CardT, GameState, Phase, Seat, Suit } from "../engine/types";
+import { SEATS, nextSeatCW, partnerOf, teamOf } from "../engine/types";
+import { legalPlays, rankValue } from "../engine/rules";
+import { CardFace } from "./shared/Card";
+import { BidPanel } from "./shared/BidPanel";
+import { ScoreBoard } from "./shared/ScoreBoard";
+import { LastTrickButton } from "./shared/LastTrickButton";
+import { relPos, rotationFor } from "./shared/orientation";
+import type { SkinProps } from "./shared/SkinProps";
+import { displayName, initialOf, teamMembers, teamShort } from "./shared/names";
+import { useForgeTheme } from "./forgeTheme";
+
+const SUIT_GLYPH: Record<Suit, string> = { C: "♣", D: "♦", H: "♥", S: "♠" };
+const FONT_HREF =
+  "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700;9..144,800&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap";
+
+// Scoped to .hlj-forge so nothing leaks into the site or the other skin.
+export const FORGE_CSS = `
+/* Palette defined once as variables; dark mode only swaps values. */
+.hlj-forge {
+  --paper: #fbfaf6; --paper-2: #fdfcf8; --glow: #e9e1f6; --glow-mid: rgba(233,225,246,.55); --glow-0: rgba(233,225,246,0);
+  --surface: #fff; --surface-head: #e7e1f3;
+  --ink: #0d0d0d; --text: #0d0d0d; --muted: #7a7468; --rule-soft: #d4cfc0;
+  --accent: #4a3590; --accent-dark: #291d5f; --accent-soft: #e7e1f3; --accent-hi: #b9a8ec;
+  --accent-warm: #c2410c;
+  --hi: #4a3590;            /* emphasis text: active seat, bids */
+  --label: #291d5f;         /* section-head labels */
+  --hard: #4a3590;          /* offset hard shadow */
+  --btn-fg: #291d5f; --btn-border: #4a3590; --btn-solid-bg: #4a3590; --btn-solid-fg: #fff; --btn-solid-hover: #291d5f;
+  --legal: #4a3590;         /* ring on legal cards */
+  --card-face: #fff; --card-border: #0d0d0d; --card-shadow: #4a3590;
+  --felt-border: #b9a8ec; --felt-fill: rgba(255,255,255,.7);
+  --seat-shadow: #d4cfc0;
+  --shadow-amb: rgba(41, 29, 95, 0.2);
+  --serif: "Fraunces", "Iowan Old Style", Charter, Georgia, serif;
+  --sans: "Inter", -apple-system, system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --radius: 16px;
+}
+.hlj-forge[data-theme="dusk"] {
+  --paper: #e6e1ee; --paper-2: #ebe7f2; --glow: #d6c9ef; --glow-mid: rgba(200,184,236,.6); --glow-0: rgba(200,184,236,0);
+  --surface: #f4f1f8; --surface-head: #ddd5ec;
+  --ink: #2a2440; --text: #241f33; --muted: #6a6480; --rule-soft: #c9c2d8;
+  --hi: #4a3590; --label: #291d5f; --hard: #4a3590;
+  --btn-fg: #291d5f; --btn-border: #4a3590; --btn-solid-bg: #4a3590; --btn-solid-fg: #fff; --btn-solid-hover: #291d5f;
+  --legal: #4a3590;
+  --card-face: #fff; --card-border: #2a2440; --card-shadow: #4a3590;
+  --felt-border: #a99bd0; --felt-fill: rgba(244,241,248,.6);
+  --seat-shadow: #c9c2d8;
+  --shadow-amb: rgba(41, 29, 95, 0.25);
+}
+.hlj-forge[data-theme="dark"] {
+  --paper: #15131c; --paper-2: #1a1724; --glow: #3a2d63; --glow-mid: rgba(74,53,144,.35); --glow-0: rgba(74,53,144,0);
+  --surface: #1f1b2a; --surface-head: #2c2540;
+  --ink: #ece9f5; --text: #ece9f5; --muted: #a39db4; --rule-soft: #3a3450;
+  --accent-warm: #ea580c;
+  --hi: #b9a8ec;
+  --label: #b9a8ec;
+  --hard: #b9a8ec;
+  --btn-fg: #e7e1f3; --btn-border: #b9a8ec; --btn-solid-bg: #b9a8ec; --btn-solid-fg: #15131c; --btn-solid-hover: #e7e1f3;
+  --legal: #b9a8ec;
+  --card-face: #fff; --card-border: #0d0d0d; --card-shadow: #b9a8ec;
+  --felt-border: #4a3f6b; --felt-fill: rgba(74,53,144,.18);
+  --seat-shadow: #3a3450;
+  --shadow-amb: rgba(0, 0, 0, 0.45);
+}
+.hlj-forge {
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(1100px 720px at 50% 46%, var(--glow) 0%, var(--glow-mid) 36%, var(--glow-0) 66%),
+    linear-gradient(180deg, var(--paper-2) 0%, var(--paper) 46%);
+  color: var(--text);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color .2s ease;
+}
+.hlj-forge .hlj-panel {
+  background: var(--surface); border: 2px solid var(--ink); border-radius: var(--radius);
+  box-shadow: 5px 5px 0 var(--hard), 9px 11px 24px -8px var(--shadow-amb);
+  overflow: hidden; color: var(--text);
+}
+.hlj-forge .hlj-panel-head {
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+  background: var(--surface-head); border-bottom: 2px solid var(--ink);
+}
+.hlj-forge .hlj-panel-head h3, .hlj-forge .hlj-label {
+  font-family: var(--sans); font-size: 11px; letter-spacing: .2em; text-transform: uppercase;
+  font-weight: 800; color: var(--label); margin: 0;
+}
+.hlj-forge .hlj-label { font-size: 10px; letter-spacing: .16em; }
+.hlj-forge .hlj-count {
+  font-family: var(--mono); font-size: 11px; color: var(--label); background: var(--surface);
+  border: 1px solid var(--accent-hi); border-radius: 999px; padding: 1px 8px; margin-left: auto; white-space: nowrap;
+}
+.hlj-forge .hlj-panel-body { padding: 12px 14px; }
+.hlj-forge .hlj-btn {
+  font-family: var(--sans); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--btn-fg); background: var(--surface); border: 1.5px solid var(--btn-border); border-radius: 999px;
+  padding: 6px 14px; cursor: pointer; transition: background .12s, color .12s;
+}
+.hlj-forge .hlj-btn:hover:not(:disabled) { background: var(--btn-solid-bg); color: var(--btn-solid-fg); }
+.hlj-forge .hlj-btn--solid { background: var(--btn-solid-bg); color: var(--btn-solid-fg); }
+.hlj-forge .hlj-btn--solid:hover:not(:disabled) { background: var(--btn-solid-hover); }
+.hlj-forge .hlj-btn:disabled { opacity: .4; cursor: not-allowed; }
+.hlj-forge .hlj-forge-card--click:hover { transform: translateY(-8px); }
+.hlj-forge .hlj-seat {
+  display: inline-flex; align-items: center; gap: 8px; background: var(--surface); border: 2px solid var(--ink);
+  border-radius: 999px; padding: 3px 12px 3px 4px; box-shadow: 3px 3px 0 var(--seat-shadow);
+  font-family: var(--serif); font-weight: 600; font-size: 15px; white-space: nowrap; color: var(--text);
+}
+.hlj-forge .hlj-seat-tag {
+  font-family: var(--serif); font-size: 12px; font-weight: 700; border-radius: 999px; width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-head); color: var(--label); border: 1px solid var(--accent-hi);
+}
+.hlj-forge .hlj-seat--active { box-shadow: 3px 3px 0 var(--hard); border-color: var(--hi); }
+.hlj-forge .hlj-seat--active .hlj-seat-tag { background: var(--hi); color: var(--surface); border-color: var(--hi); }
+.hlj-forge .hlj-seat-bid { font-family: var(--mono); font-size: 12px; color: var(--hi); font-weight: 700; }
+.hlj-forge .hlj-trump {
+  display: inline-flex; align-items: center; gap: 8px; background: var(--accent-warm); color: #fff;
+  border: 2px solid var(--ink); border-radius: 999px; padding: 4px 14px; box-shadow: 3px 3px 0 var(--ink);
+  font-family: var(--sans); font-size: 11px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase;
+}
+.hlj-forge .hlj-trump b { font-size: 20px; letter-spacing: 0; line-height: 1; }
+.hlj-forge .hlj-felt {
+  border: 2px dashed var(--felt-border); border-radius: 50%;
+  background: radial-gradient(ellipse at center, var(--felt-fill) 0%, var(--glow-mid) 70%, var(--glow-0) 100%);
+}
+/* Forge palette without the page background (used by overlays such as the hand reveal). */
+.hlj-forge.hlj-bare { background: transparent; background-image: none; }
+@keyframes hljForgeIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
+.hlj-forge .hlj-played { animation: hljForgeIn 180ms ease-out; }
+`;
+
+function useForgeFonts() {
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (document.querySelector(`link[data-hlj-forge-fonts]`)) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = FONT_HREF;
+    link.setAttribute("data-hlj-forge-fonts", "1");
+    document.head.appendChild(link);
+  }, []);
+}
+
+// ---------- helpers ----------
+
+const PLAYED_POS: Record<"bottom" | "top" | "left" | "right", CSSProperties> = {
+  bottom: { left: "50%", top: "68%" },
+  top: { left: "50%", top: "32%" },
+  left: { left: "33%", top: "50%" },
+  right: { left: "67%", top: "50%" },
+};
+
+
+function currentTrump(phase: Phase): Suit | null {
+  if (phase.kind === "playing" || phase.kind === "scoring") return phase.trump;
+  return null;
+}
+
+function nextToPlay(phase: Phase): Seat | null {
+  if (phase.kind !== "playing") return null;
+  const played = phase.trick.cards;
+  if (played.length === 4) return null;
+  if (played.length === 0) return phase.trick.leader;
+  return nextSeatCW(played[played.length - 1].seat);
+}
+
+function activeSeat(state: GameState): Seat | null {
+  const p = state.phase;
+  if (p.kind === "bidding") return p.turn;
+  if (p.kind === "playing") return nextToPlay(p);
+  return null;
+}
+
+const SUIT_DISPLAY_ORDER: Record<Suit, number> = { C: 0, D: 1, S: 2, H: 3 };
+function sortedForDisplay(cards: CardT[]): CardT[] {
+  return [...cards].sort(
+    (a, b) => SUIT_DISPLAY_ORDER[a.suit] - SUIT_DISPLAY_ORDER[b.suit] || rankValue(a.rank) - rankValue(b.rank),
+  );
+}
+
+const cardKey = (c: CardT) => `${c.suit}${c.rank}`;
+
+// ---------- sub-components ----------
+
+function SeatTag({ state, seat, localSeat, active }: { state: GameState; seat: Seat; localSeat: Seat; active: boolean }) {
+  const p = state.phase;
+  let note: string | null = null;
+  if (p.kind === "bidding" && p.bids[seat] !== undefined) {
+    const b = p.bids[seat];
+    note = b === "pass" ? "pass" : `bid ${b}`;
+  } else if ((p.kind === "playing" || p.kind === "scoring") && p.pitcher === seat) {
+    note = `pitching ${p.bid}`;
+  }
+  return (
+    <div className={`hlj-seat ${active ? "hlj-seat--active" : ""}`}>
+      <span className="hlj-seat-tag">{initialOf(state, seat, localSeat)}</span>
+      <span>{displayName(state, seat, localSeat)}</span>
+      {state.dealerSeat === seat && p.kind !== "lobby" && (
+        <span className="hlj-label" style={{ fontSize: 9 }}>dealer</span>
+      )}
+      {note && <span className="hlj-seat-bid">{note}</span>}
+    </div>
+  );
+}
+
+function PartnerHand({ count }: { count: number }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        transform: "perspective(800px) rotateX(35deg) scale(0.9)",
+        transformOrigin: "50% 100%",
+      }}
+    >
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} style={{ marginLeft: i ? -14 : 0 }}>
+          <CardFace variant="forge" size="sm" faceDown />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Opponents' backs: landscape (rotated 90°) cards in a vertical stack.
+function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
+  const tilt = side === "left" ? 18 : -18;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+      {Array.from({ length: count }).map((_, i) => (
+        <div
+          key={i}
+          style={{
+            width: 62,
+            height: 26,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            transform: `perspective(420px) rotateY(${tilt}deg)`,
+          }}
+        >
+          <div style={{ transform: "rotate(90deg)" }}>
+            <CardFace variant="forge" size="sm" faceDown />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LocalHand({ state, localSeat, dispatch }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"] }) {
+  const raw = state.hands[localSeat] ?? [];
+  const hand = sortedForDisplay(raw);
+  const phase = state.phase;
+  const myTurn = phase.kind === "playing" && nextToPlay(phase) === localSeat;
+  const trump = currentTrump(phase);
+  const legal =
+    myTurn && phase.kind === "playing" && trump ? legalPlays(raw, phase.trick.cards, trump) : raw;
+  const legalSet = new Set(legal.map(cardKey));
+  return (
+    <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      {hand.map((card, i) => {
+        const playable = myTurn && legalSet.has(cardKey(card));
+        const mid = (hand.length - 1) / 2;
+        const off = i - mid;
+        return (
+          <div
+            key={cardKey(card)}
+            style={{
+              marginLeft: i ? -10 : 0,
+              transform: `translateY(${Math.abs(off) * 4}px) rotate(${off * 4}deg)`,
+              transformOrigin: "50% 120%",
+              zIndex: i,
+            }}
+          >
+            <CardFace
+              variant="forge"
+              size="lg"
+              card={card}
+              highlight={playable}
+              disabled={myTurn && !playable}
+              onClick={playable ? () => dispatch({ type: "PLAY_CARD", seat: localSeat, card }) : undefined}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlayedTrick({ state, localSeat }: { state: GameState; localSeat: Seat }) {
+  if (state.phase.kind !== "playing") return null;
+  const { cards, winner } = state.phase.trick;
+  return (
+    <>
+      {cards.map((p) => {
+        const pos = relPos(p.seat, localSeat);
+        return (
+          <div
+            key={`${p.seat}-${cardKey(p.card)}`}
+            style={{ position: "absolute", ...PLAYED_POS[pos], transform: "translate(-50%, -50%)" }}
+          >
+            <div className="hlj-played" style={{ transform: `rotate(${rotationFor(p.seat, localSeat)}deg)` }}>
+              <CardFace variant="forge" size="md" card={p.card} highlight={winner === p.seat} />
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function CenterPanel({ state, localSeat, dispatch }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"] }) {
+  const p = state.phase;
+  if (p.kind === "playing" && p.trump === null) {
+    return (
+      <div className="hlj-panel" style={{ maxWidth: 320 }}>
+        <div className="hlj-panel-head"><h3>Opening lead</h3><span className="hlj-count">bid {p.bid}</span></div>
+        <div className="hlj-panel-body" style={{ fontFamily: "var(--serif)", fontSize: 16, textAlign: "center" }}>
+          {p.pitcher === localSeat
+            ? "You won the bid. Lead a card — its suit becomes trump."
+            : `${displayName(state, p.pitcher, localSeat)} is leading; their card sets trump.`}
+        </div>
+      </div>
+    );
+  }
+  if (p.kind === "scoring") {
+    const { deltas, pitcher, bid, pitcherMadeBid, applied } = p;
+    const cell = (t: "NS" | "EW") => (
+      <div style={{ textAlign: "center", minWidth: 70 }}>
+        <div className="hlj-label">{teamShort(t, localSeat)}</div>
+        <div style={{ fontFamily: "var(--mono)", fontSize: 30, fontWeight: 700, color: deltas[t] < 0 ? "var(--accent-warm)" : deltas[t] > 0 ? "var(--hi)" : "var(--muted)" }}>
+          {deltas[t] > 0 ? "+" : ""}
+          {deltas[t]}
+        </div>
+      </div>
+    );
+    return (
+      <div className="hlj-panel" style={{ minWidth: 300 }}>
+        <div className="hlj-panel-head"><h3>Hand complete</h3><span className="hlj-count">{pitcher === localSeat ? "you" : displayName(state, pitcher, localSeat)} bid {bid}</span></div>
+        <div className="hlj-panel-body" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+          <div style={{ fontFamily: "var(--serif)", fontSize: 17 }}>
+            {teamOf(pitcher) === teamOf(localSeat) ? "We" : "They"} {pitcherMadeBid ? "made it" : "were set"}
+          </div>
+          <div style={{ display: "flex", gap: 24 }}>{cell("NS")}{cell("EW")}</div>
+          <button
+            className="hlj-btn hlj-btn--solid"
+            onClick={() => dispatch(applied ? { type: "START_HAND" } : { type: "SCORE_HAND" })}
+          >
+            {applied ? "Next hand →" : "Apply score →"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (p.kind === "gameOver") {
+
+    return (
+      <div className="hlj-panel" style={{ minWidth: 320 }}>
+        <div className="hlj-panel-head"><h3>Game over</h3><span className="hlj-count">{state.handsPlayed} hands</span></div>
+        <div className="hlj-panel-body" style={{ textAlign: "center" }}>
+          <div style={{ fontFamily: "var(--serif)", fontSize: 34, fontWeight: 800, color: "var(--label)" }}>
+            {teamOf(localSeat) === p.winner ? "We win" : "They win"}
+          </div>
+          <div style={{ fontFamily: "var(--serif)", fontSize: 15, color: "var(--muted)" }}>
+            {teamMembers(state, p.winner, localSeat)}
+          </div>
+          <div style={{ fontFamily: "var(--mono)", fontSize: 18, marginTop: 8 }}>
+            {teamShort(teamOf(localSeat), localSeat)} {state.score[teamOf(localSeat)]} – {state.score[teamOf(localSeat) === "NS" ? "EW" : "NS"]} {teamShort(teamOf(localSeat) === "NS" ? "EW" : "NS", localSeat)}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (p.kind === "lobby") {
+    const allSeated = SEATS.every((s) => state.players[s]);
+    return (
+      <div className="hlj-panel" style={{ minWidth: 280 }}>
+        <div className="hlj-panel-head"><h3>Lobby</h3></div>
+        <div className="hlj-panel-body" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+          {SEATS.map((s) => (
+            <div key={s} style={{ fontFamily: "var(--serif)" }}>
+              <span className="hlj-seat-tag">{initialOf(state, s, localSeat)}</span> {state.players[s] ? displayName(state, s, localSeat) : <i style={{ color: "var(--muted)" }}>open</i>}
+            </div>
+          ))}
+          {allSeated && (
+            <button className="hlj-btn hlj-btn--solid" style={{ gridColumn: "span 2" }} onClick={() => dispatch({ type: "START_HAND" })}>
+              Deal first hand →
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
+
+// ---------- main ----------
+
+export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult }: SkinProps) {
+  useForgeFonts();
+  const [theme] = useForgeTheme();
+  const partner = partnerOf(localSeat);
+  const trump = currentTrump(state.phase);
+  const active = activeSeat(state);
+  const seatAt = {
+    top: partner,
+    left: SEATS.find((s) => relPos(s, localSeat) === "left") as Seat,
+    right: SEATS.find((s) => relPos(s, localSeat) === "right") as Seat,
+  };
+  const n = (s: Seat) => state.hands[s]?.length ?? 0;
+
+  return (
+    <div className="hlj-forge relative w-full h-full min-h-screen overflow-hidden" data-theme={theme}>
+      <style>{FORGE_CSS}</style>
+
+      {/* table oval */}
+      <div className="hlj-felt absolute pointer-events-none" style={{ left: "14%", right: "14%", top: "20%", bottom: "24%" }} />
+
+      {/* top-left: score + trump (offset below the fixed SkinPicker) */}
+      <div className="absolute z-30" style={{ top: 52, left: 16, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
+        <ScoreBoard state={state} localSeat={localSeat} variant="forge" />
+        {trump && (
+          <div className="hlj-trump" title="Trump">
+            Trump <b>{SUIT_GLYPH[trump]}</b>
+          </div>
+        )}
+      </div>
+
+      <div className="absolute z-30" style={{ top: 16, right: 16 }}>
+        <LastTrickButton state={state} localSeat={localSeat} variant="forge" />
+      </div>
+
+      {devPhaseSwitcher}
+
+      {/* partner */}
+      <div className="absolute left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2" style={{ top: 14 }}>
+        <SeatTag state={state} seat={seatAt.top} localSeat={localSeat} active={active === seatAt.top} />
+        <PartnerHand count={n(seatAt.top)} />
+      </div>
+
+      {/* left / right opponents */}
+      <div className="absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={{ left: 16 }}>
+        <SeatTag state={state} seat={seatAt.left} localSeat={localSeat} active={active === seatAt.left} />
+        <SideHand count={n(seatAt.left)} side="left" />
+      </div>
+      <div className="absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={{ right: 16 }}>
+        <SeatTag state={state} seat={seatAt.right} localSeat={localSeat} active={active === seatAt.right} />
+        <SideHand count={n(seatAt.right)} side="right" />
+      </div>
+
+      {/* played cards */}
+      <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
+        <div className="relative" style={{ width: "56%", height: "52%", marginTop: "-4%" }}>
+          <PlayedTrick state={state} localSeat={localSeat} />
+          {state.phase.kind === "playing" && state.phase.trick.cards.length === 4 && (
+            <div className="pointer-events-auto" style={{ position: "absolute", left: "50%", top: "calc(68% + 56px)", transform: "translateX(-50%)", zIndex: 25 }}>
+              <button className="hlj-btn hlj-btn--solid" onClick={() => dispatch({ type: "RESOLVE_TRICK" })}>
+                Next trick →
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* center overlays */}
+      <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none" style={{ marginTop: "-4%" }}>
+        <div className="pointer-events-auto">
+          {!(hideHandResult && (state.phase.kind === "scoring" || state.phase.kind === "gameOver")) && (
+            <CenterPanel state={state} localSeat={localSeat} dispatch={dispatch} />
+          )}
+        </div>
+      </div>
+
+      {/* you */}
+      <div className="absolute left-0 right-0 z-30 flex flex-col items-center gap-3" style={{ bottom: 16 }}>
+        {state.phase.kind === "bidding" && (
+          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" />
+        )}
+        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} />
+        <SeatTag state={state} seat={localSeat} localSeat={localSeat} active={active === localSeat} />
+      </div>
+    </div>
+  );
+}

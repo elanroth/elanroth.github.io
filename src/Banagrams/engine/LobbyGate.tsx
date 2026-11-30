@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createLobby, joinLobby, listLobbies, setGameStatus, subscribeLobbies, type LobbyMeta } from "./firebase/rtdb";
+import { createLobby, getSeatInfo, joinLobby, listLobbies, setGameStatus, subscribeLobbies, type LobbyMeta } from "./firebase/rtdb";
+import { clearSeat, loadSeat, saveSeat, type SavedSeat } from "./presence";
 
 export type LobbyChoice = { gameId: string; playerId: string; nickname: string; skipWaiting?: boolean };
 
@@ -55,6 +56,30 @@ export function LobbyGate({ onEnter, onShowInstructions }: Props) {
   // Options now live in the waiting room; keep lobby creation lightweight here.
 
   const playerId = useMemo(() => getOrCreatePlayerId(), []);
+  const [rejoin, setRejoin] = useState<(SavedSeat & { lobbyName?: string; phase: string }) | null>(null);
+
+  // After a refresh the in-memory choice is gone; look for a seat saved in this tab and offer it back.
+  // An active game is rejoined automatically (the waiting room forwards straight into the game).
+  useEffect(() => {
+    const seat = loadSeat();
+    if (!seat || seat.playerId !== playerId) return;
+    let cancelled = false;
+    getSeatInfo(seat.gameId, seat.playerId)
+      .then((info) => {
+        if (cancelled) return;
+        if (!info.exists || !info.isPlayer || info.phase === "banana-split") {
+          clearSeat();
+          return;
+        }
+        if (info.phase === "active") {
+          onEnter({ gameId: seat.gameId, playerId: seat.playerId, nickname: seat.nickname });
+          return;
+        }
+        setRejoin({ ...seat, lobbyName: info.lobbyName, phase: info.phase });
+      })
+      .catch((err) => console.warn("[banagrams] seat lookup failed", err));
+    return () => { cancelled = true; };
+  }, [playerId, onEnter]);
 
   useEffect(() => {
     setLoading(true);
@@ -103,6 +128,7 @@ export function LobbyGate({ onEnter, onShowInstructions }: Props) {
     try {
       await joinLobby(lobby.gameId, playerId, nick);
       localStorage.setItem("banagrams_nick", nick);
+      saveSeat({ gameId: lobby.gameId, playerId, nickname: nick });
       onEnter({ gameId: lobby.gameId, playerId, nickname: nick });
     } catch (err) {
       console.error("[banagrams] joinLobby failed", err);
@@ -128,6 +154,7 @@ export function LobbyGate({ onEnter, onShowInstructions }: Props) {
       });
       await joinLobby(gameId, playerId, nick);
       localStorage.setItem("banagrams_nick", nick);
+      saveSeat({ gameId, playerId, nickname: nick });
       onEnter({ gameId, playerId, nickname: nick });
     } catch (err) {
       console.error("[banagrams] createLobby failed", err);
@@ -158,6 +185,7 @@ export function LobbyGate({ onEnter, onShowInstructions }: Props) {
       // Start immediately so we skip the waiting room
       await setGameStatus(gameId, { phase: "active", updatedAt: Date.now() });
       localStorage.setItem("banagrams_nick", nick);
+      saveSeat({ gameId, playerId, nickname: nick });
       onEnter({ gameId, playerId, nickname: nick, skipWaiting: true });
     } catch (err) {
       console.error("[banagrams] createTestLobby failed", err);
@@ -268,6 +296,28 @@ export function LobbyGate({ onEnter, onShowInstructions }: Props) {
             />
           </div>
         </div>
+
+        {rejoin && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: "#dbeafe", color: "#1e3a8a", fontWeight: 700 }}>
+            <span>You were in {rejoin.lobbyName || rejoin.gameId} as {rejoin.nickname}.</span>
+            <span style={{ display: "flex", gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => onEnter({ gameId: rejoin.gameId, playerId: rejoin.playerId, nickname: rejoin.nickname })}
+                style={{ padding: "8px 12px", background: "#2563eb", color: "white", border: "none", borderRadius: 10, fontWeight: 800, cursor: "pointer" }}
+              >
+                Rejoin
+              </button>
+              <button
+                type="button"
+                onClick={() => { clearSeat(); setRejoin(null); }}
+                style={{ padding: "8px 12px", background: "white", color: "#374151", border: "1px solid #e5e7eb", borderRadius: 10, fontWeight: 700, cursor: "pointer" }}
+              >
+                Dismiss
+              </button>
+            </span>
+          </div>
+        )}
 
         {error && <div style={{ color: "#b3261e", marginBottom: 12, fontWeight: 700 }}>{error}</div>}
 
