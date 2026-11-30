@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sleepier</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<!-- The puzzle app moved from /sleeper/ to /sleepier/ when it was renamed. A home-screen
+     icon made at the old address still opens this page, so this page loads the app from
+     its new home and shows it in place: the icon keeps working, full screen, with the
+     same saved games. If the app cannot be fetched, the browser is sent there instead. -->
+<script>
+(function () {
+  var home = '/sleepier/';
+  function go() { location.replace(home); }
+  var timer = setTimeout(go, 8000);
+  fetch(home + 'index.html', { cache: 'no-cache' })
+    .then(function (r) { if (!r.ok) throw new Error('not found'); return r.text(); })
+    .then(function (html) {
+      clearTimeout(timer);
+      /* Relative addresses in the app (icons, manifest, service worker) must resolve at its new home. */
+      html = html.replace(/<head>/i, '<head><base href="' + home + '">');
+      document.open(); document.write(html); document.close();
+    })
+    .catch(go);
+})();
+</script>
+<noscript><meta http-equiv="refresh" content="0; url=/sleepier/"></noscript>
+</head>
+<body></body>
+</html>

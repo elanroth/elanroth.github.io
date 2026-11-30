@@ -30,10 +30,12 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
 
   // /dojo/, /formality/ and /sleepier/ are separate apps with their own service workers.
-  // Keep their HTML and assets out of STRUM's offline shell/cache.
+  // Keep their HTML and assets out of STRUM's offline shell/cache. /sleeper/ is the
+  // puzzle app's old address, which now only loads it from /sleepier/.
   if (url.pathname.startsWith("/dojo/") || url.pathname === "/formality" ||
       url.pathname.startsWith("/formality/") || url.pathname === "/sleepier" ||
-      url.pathname.startsWith("/sleepier/")) return;
+      url.pathname.startsWith("/sleepier/") || url.pathname === "/sleeper" ||
+      url.pathname.startsWith("/sleeper/")) return;
 
   if (event.request.mode === "navigate") {
     event.respondWith((async () => {
