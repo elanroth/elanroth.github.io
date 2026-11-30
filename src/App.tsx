@@ -12,8 +12,9 @@ import { WordsWordsApp } from "./WordsWords/WordsWordsApp";
 import { SongbookGame } from "./Guitar/SongbookGame";
 import { applyStrumBranding } from "./Guitar/strumBranding";
 import { HiLoJackApp } from "./HiLoJack/HiLoJackApp";
+import { TuringDegreesApp } from "./TuringDegrees/TuringDegreesApp";
 
-type TabId = "home" | "about" | "cv" | "blog" | "games" | "anagrams" | "banagrams" | "seqnc" | "wordswords" | "guitar" | "hilojack" | "god";
+type TabId = "home" | "about" | "cv" | "blog" | "games" | "anagrams" | "banagrams" | "seqnc" | "wordswords" | "guitar" | "hilojack" | "turing" | "god";
 type Tab = { id: TabId; label: string };
 type LinkItem = { label: string; url: string };
 type CurrentProject = { title: string; description: string; links?: LinkItem[] };
@@ -190,6 +191,20 @@ type GameCard = { id: string; title: string; description: string; imageUrl?: str
 
 const GAME_CARDS: GameCard[] = [
   {
+    id: "formality",
+    title: "Formality",
+    description: "Turn Lean proofs into diagrams. Expand lemmas, unfold induction, and save the figure.",
+    imageUrl: "/images/Formality_Photo.png",
+    onOpen: openFormalityInNewTab,
+  },
+  {
+    id: "sleepier",
+    title: "Sleepier",
+    description: "Arithmetic cage puzzles from 3×3 to 9×9. Add it to your home screen and it works offline.",
+    imageUrl: "/images/Sleepier_Photo.png",
+    onOpen: openSleepierInNewTab,
+  },
+  {
     id: "banagrams",
     title: "Banagrams",
     description: "It's Banagrams, but online.",
@@ -225,18 +240,25 @@ const GAME_CARDS: GameCard[] = [
     onOpen: openGuitarInNewTab,
   },
   {
-    id: "formality",
-    title: "Formality",
-    description: "Turn Lean proofs into diagrams. Expand lemmas, unfold induction, and save the figure.",
-    imageUrl: "/images/Formality_Photo.png",
-    onOpen: openFormalityInNewTab,
+    id: "turing",
+    title: "Turing Degrees",
+    description: "A map of the degrees of unsolvability. Pick a theorem, see what it placed, and what mathlib already proves.",
+    imageUrl: "/images/Turing_Photo.png",
+    onOpen: openTuringInNewTab,
   },
   {
-    id: "sleepier",
-    title: "Sleepier",
-    description: "Arithmetic cage puzzles from 3×3 to 9×9. Add it to your home screen and it works offline.",
-    imageUrl: "/images/Sleepier_Photo.png",
-    onOpen: openSleepierInNewTab,
+    id: "hilojack",
+    title: "Hi-Lo-Jack",
+    description: "The 2-on-2 trick-taking card game (Pitch, to some). Share a lobby code with friends; bots fill empty seats.",
+    imageUrl: "/images/HiLoJack_Photo.png",
+    onOpen: openHiLoJackInNewTab,
+  },
+  {
+    id: "athletes",
+    title: "Name 2000 Athletes",
+    description: "My attempt to name 2000 athletes from memory, each one checked by Claude before it counts.",
+    imageUrl: "/images/Athletes_Photo.png",
+    onOpen: openAthletesInNewTab,
   },
 ];
 
@@ -380,6 +402,29 @@ function openSleepierInNewTab() {
   window.open("/sleepier/", "_blank", "noopener,noreferrer");
 }
 
+function openAthletesInNewTab() {
+  window.open("/athletes/", "_blank", "noopener,noreferrer");
+}
+
+function openFullTabInNewTab(tab: TabId) {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    url.searchParams.set("full", "1");
+    window.open(url.toString(), "_blank", "noopener,noreferrer");
+  } catch {
+    window.open(`?tab=${tab}&full=1`, "_blank", "noopener,noreferrer");
+  }
+}
+
+function openHiLoJackInNewTab() {
+  openFullTabInNewTab("hilojack");
+}
+
+function openTuringInNewTab() {
+  openFullTabInNewTab("turing");
+}
+
 function openCvInNewTab() {
   window.open("/Elan%20Roth%20CV%20Jan%2026.pdf", "_blank", "noopener,noreferrer");
 }
@@ -446,9 +491,10 @@ const initialNav = (() => {
         fullWordsWords: false,
         fullGuitar: false,
         fullHiLoJack: false,
+        fullTuring: false,
       };
     }
-    if (t === "home" || t === "about" || t === "cv" || t === "blog" || t === "games" || t === "anagrams" || t === "banagrams" || t === "seqnc" || t === "wordswords" || t === "guitar" || t === "hilojack") {
+    if (t === "home" || t === "about" || t === "cv" || t === "blog" || t === "games" || t === "anagrams" || t === "banagrams" || t === "seqnc" || t === "wordswords" || t === "guitar" || t === "hilojack" || t === "turing") {
       return {
         tab: t as TabId,
         fullBanagrams: full && t === "banagrams",
@@ -457,12 +503,13 @@ const initialNav = (() => {
         fullWordsWords: full && t === "wordswords",
         fullGuitar: full && t === "guitar",
         fullHiLoJack: full && t === "hilojack",
+        fullTuring: full && t === "turing",
       };
     }
   } catch {
     /* ignore */
   }
-  return { tab: "home" as TabId, fullBanagrams: false, fullSeqnc: false, fullAnagrams: false, fullWordsWords: false, fullGuitar: false, fullHiLoJack: false };
+  return { tab: "home" as TabId, fullBanagrams: false, fullSeqnc: false, fullAnagrams: false, fullWordsWords: false, fullGuitar: false, fullHiLoJack: false, fullTuring: false };
 })();
 
 export default function App() {
@@ -473,6 +520,7 @@ export default function App() {
   const [fullWordsWords] = useState<boolean>(initialNav.fullWordsWords);
   const [fullGuitar] = useState<boolean>(initialNav.fullGuitar);
   const [fullHiLoJack] = useState<boolean>(initialNav.fullHiLoJack);
+  const [fullTuring] = useState<boolean>(initialNav.fullTuring);
   const [choice, setChoice] = useState<LobbyChoice | null>(null);
   const [phase, setPhase] = useState<"waiting" | "game">("waiting");
   const [showInstructions, setShowInstructions] = useState(false);
@@ -567,6 +615,10 @@ export default function App() {
         <HiLoJackApp />
       </div>
     );
+  }
+
+  if (fullTuring && activeTab === "turing") {
+    return <TuringDegreesApp />;
   }
 
 

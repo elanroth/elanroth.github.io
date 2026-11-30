@@ -8,4 +8,7 @@ export type SkinProps = {
   // Dev-only: when present, the skin should render a phase switcher overlay so the human
   // can flip between fixture phases without having to play a full hand.
   devPhaseSwitcher?: React.ReactNode;
+  // When the host shows the hand-reveal window, the skin hides its own
+  // scoring / game-over panels so the two don't stack.
+  hideHandResult?: boolean;
 };

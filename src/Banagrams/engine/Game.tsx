@@ -5,7 +5,10 @@ import { reducer } from "./reducer";
 import { useBoardSync } from "./hooks/useBoardSync";
 import type { GameOptions, GameState, TileId, TileState, TilesById } from "./types";
 import { boardBounds, getValidWords, tilesInWorldRect } from "./board";
-import { takeFromBag, setGameStatus, pushGrants, dumpAndDraw, saveGameAnalysis, saveGameSnapshot, saveFinalSnapshot, ensureNextLobby, joinLobby, createTileRequest, resolveTileRequest } from "./firebase/rtdb";
+import { takeFromBag, claimBananas, pushGrants, dumpAndDraw, saveGameAnalysis, saveGameSnapshot, saveFinalSnapshot, ensureNextLobby, joinLobby, createTileRequest, claimTileRequest, releaseTileRequest } from "./firebase/rtdb";
+import { MIN_BAG_FOR_DUMP } from "./firebase/txLogic";
+import { activePlayerIds, saveSeat } from "./presence";
+import type { TileRequest } from "./types";
 type GameProps = { gameId: string; playerId: string; nickname: string; onExitToLobby?: (next: { gameId: string; playerId: string; nickname: string }) => void };
 import { DEFAULT_OPTIONS } from "./utils";
 import { advanceCursorUntilOpen, boardTileAt, canPlaceAt, findRackTileForLetter, initialTypingModeState, moveCursor, normalizeLetterKey } from "./typingMode";
@@ -312,13 +315,26 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
   }, [celebrate]);
 
   // Sync boards/bag/status/players
-  useBoardSync(gameId, playerId, _nickname, state, dispatch);
+  const { hydrated } = useBoardSync(gameId, playerId, _nickname, state, dispatch);
+
+  // Remember this seat so a refresh can rejoin it from the lobby screen
+  useEffect(() => {
+    saveSeat({ gameId, playerId, nickname: _nickname });
+  }, [gameId, playerId, _nickname]);
+
+  // Latest state for async continuations (e.g. after a request claim resolves)
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const dumpingRef = useRef<Set<TileId>>(new Set());
+  const givingRef = useRef<Set<string>>(new Set());
 
   // Draw starting hand once bag is available, honoring chosen hand size
   useEffect(() => {
     async function drawInitial() {
       if (initialDrawRef.current) return;
-      if (state.rack.length > 0) return;
+      // Wait for the first snapshot; a rejoining player gets their saved board back instead of a new hand
+      if (!hydrated) return;
+      if (Object.keys(state.tiles).length > 0) return;
       if (state.bag.length === 0) return;
       initialDrawRef.current = true;
       const desired = Math.max(1, Math.min(30, Math.round(state.options.startingHand ?? DEFAULT_OPTIONS.startingHand)));
@@ -335,7 +351,7 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
       }
     }
     drawInitial();
-  }, [gameId, state.options.startingHand, state.rack.length, state.bag.length, dispatch]);
+  }, [gameId, hydrated, state.options.startingHand, state.tiles, state.bag.length, dispatch]);
 
   // auto-hide flash
   useEffect(() => {
@@ -575,7 +591,9 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
   }, [boardSize.w, boardSize.h, cell, state.tiles, isSpectating]);
 
   const dictWords = state.dictionary.status === "ready" ? state.dictionary.words : null;
-  const playerCount = Math.max(1, Object.keys(state.players || {}).length || 1);
+  // Only players with a recent lastSeen heartbeat count; players who left or closed the tab are ignored
+  const activeIds = activePlayerIds(state.players, state.selfId, Date.now());
+  const playerCount = activeIds.length;
   const isBananaSplit = state.bag.length < playerCount;
   const peelLabel = isBananaSplit ? "Bananas!" : "Peel";
   const winnerNick = state.status.winnerId && state.players[state.status.winnerId]?.nickname;
@@ -634,6 +652,18 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
   }, [gameId, isSpectating, state.bag.length, state.rack.length, state.status.phase, state.tiles, state.selfId]);
 
   function handlePeel() {
+    if (isSpectating) {
+      setFlash("Cannot peel while spectating");
+      return;
+    }
+    if (state.status.phase === "banana-split") {
+      setFlash("Game already ended");
+      return;
+    }
+    if (Object.keys(state.tiles).length === 0) {
+      setFlash("You have no tiles yet");
+      return;
+    }
     if (!dictWords) {
       setFlash("Dictionary not ready yet");
       return;
@@ -646,14 +676,14 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
       setFlash("Invalid board!");
       return;
     }
-    if (state.status.phase === "banana-split") {
-      setFlash("Game already ended");
-      return;
-    }
 
     if (isBananaSplit) {
-      setCelebrate(true);
-      setGameStatus(gameId, { phase: "banana-split", winnerId: state.selfId, updatedAt: Date.now() }).catch(() => {});
+      claimBananas(gameId, state.selfId)
+        .then(({ won, winnerId }) => {
+          if (won) setCelebrate(true);
+          else setFlash(`${winnerId ? nicknameFor(winnerId) : "Someone"} called Bananas first`);
+        })
+        .catch(() => setFlash("Bananas failed"));
       return;
     }
 
@@ -662,25 +692,20 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
       return;
     }
 
-    const knownPlayers = new Set<string>();
-    knownPlayers.add(state.selfId);
-    Object.keys(state.players || {}).forEach((p) => knownPlayers.add(p));
-    Object.keys(state.remoteBoards || {}).forEach((p) => knownPlayers.add(p));
-    const recipients = Array.from(knownPlayers);
+    // Everyone present gets one tile; ghosts (no heartbeat for a while) are skipped so tiles are not lost
+    const recipients = activeIds;
 
-    takeFromBag(gameId, recipients.length)
+    takeFromBag(gameId, recipients.length, { exact: true })
       .then(async ({ letters }) => {
-        if (letters.length === 0) {
-          setFlash("No tiles left");
+        if (letters.length < recipients.length) {
+          // The bag shrank below one tile per player since we looked: nothing was taken; next press is Bananas
+          setFlash("Not enough tiles for everyone - call Bananas!");
           return;
         }
 
         const assignments: Record<string, string[]> = {};
         recipients.forEach((pid, idx) => {
-          const letter = letters[idx];
-          if (!letter) return;
-          assignments[pid] = assignments[pid] || [];
-          assignments[pid].push(letter);
+          assignments[pid] = [letters[idx]];
         });
 
         const mine = assignments[state.selfId] || [];
@@ -694,6 +719,51 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
         if (Object.keys(others).length) await pushGrants(gameId, others);
       })
       .catch(() => setFlash("Peel failed"));
+  }
+
+  /** Fulfil another player's letter request: claim it first so only one player can give. */
+  async function giveForRequest(req: TileRequest) {
+    const want = req.want?.toUpperCase?.() ?? "";
+    if (isSpectating) {
+      setFlash("Cannot give while spectating");
+      return;
+    }
+    if (req.from === playerId) return;
+    if (givingRef.current.has(req.id)) return;
+    if (!findRackTileForLetter(state.tiles, state.rack, want)) {
+      setFlash("You don't have that letter");
+      console.warn("[request] give blocked: missing tile", { gameId, playerId, want, requestId: req.id });
+      return;
+    }
+    givingRef.current.add(req.id);
+    try {
+      const claimed = await claimTileRequest(gameId, req.id, playerId);
+      if (!claimed) {
+        setFlash("Someone else already gave that letter");
+        return;
+      }
+      const latest = stateRef.current;
+      const tileId = findRackTileForLetter(latest.tiles, latest.rack, want);
+      if (!tileId) {
+        await releaseTileRequest(gameId, req.id, playerId).catch(() => {});
+        setFlash("You don't have that letter");
+        return;
+      }
+      dispatch({ type: "GIVE_TILE", tileId });
+      try {
+        await pushGrants(gameId, { [req.from]: [want] });
+      } catch (err) {
+        // Grant never reached them: take the letter back so it is not lost
+        dispatch({ type: "ADD_LETTERS", letters: [want] });
+        await releaseTileRequest(gameId, req.id, playerId).catch(() => {});
+        throw err;
+      }
+    } catch (err) {
+      console.error("[request] give failed", { gameId, playerId, want, requestId: req.id, err });
+      setFlash("Give failed");
+    } finally {
+      givingRef.current.delete(req.id);
+    }
   }
 
   // Grid background aligned so origin is board center
@@ -864,20 +934,28 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
       e.preventDefault();
 
       const occupantId = boardTileAt(state.tiles, typingMode.cursor);
+      const occupant = occupantId ? state.tiles[occupantId] : undefined;
       if (occupantId) {
-        const occupant = state.tiles[occupantId];
         if (!occupant || occupant.owner !== state.selfId) {
           setFlash("Cannot replace that tile");
           return;
         }
-        dispatch({ type: "RETURN_TO_RACK", tileId: occupantId });
+        // Retyping the letter already there keeps it in place and just advances the cursor
+        if (occupant.letter.toUpperCase() === letter) {
+          const nextStart = moveCursor(typingMode.cursor, typingMode.advanceDir);
+          const nextCursor = advanceCursorUntilOpen(state.tiles, nextStart, typingMode.advanceDir);
+          setTypingMode((prev) => ({ ...prev, cursor: clampCursorToView(nextCursor) }));
+          return;
+        }
       }
 
+      // Find the replacement before lifting the occupant, so a missing letter leaves the board untouched
       const tileId = findRackTileForLetter(state.tiles, state.rack, letter);
       if (!tileId) {
         setFlash(`No tile '${letter}' in rack`);
         return;
       }
+      if (occupantId) dispatch({ type: "RETURN_TO_RACK", tileId: occupantId });
 
       dispatch({ type: "PLACE_TILE", tileId, pos: typingMode.cursor });
 
@@ -905,9 +983,12 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
       if (e.defaultPrevented) return;
       if (e.key !== "Enter") return;
       const active = document.activeElement as HTMLElement | null;
-      if (active) {
-        const tag = active.tagName.toLowerCase();
-        if (tag === "input" || tag === "textarea" || tag === "select" || active.isContentEditable) return;
+      const target = e.target as HTMLElement | null;
+      for (const el of [active, target]) {
+        if (!el || !el.tagName) continue;
+        const tag = el.tagName.toLowerCase();
+        // Let Enter activate focused buttons/links normally instead of shuffling
+        if (tag === "input" || tag === "textarea" || tag === "select" || tag === "button" || tag === "a" || el.isContentEditable) return;
       }
       if (isSpectating || rackTiles.length < 2) return;
       e.preventDefault();
@@ -1314,21 +1395,8 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
                 }}
               >
                 <span>{req.from === playerId ? "You" : nicknameFor(req.from)} wants {want}</span>
-                <button
-                  onClick={() => {
-                    if (!tileId) {
-                      setFlash("You don't have that letter");
-                      console.warn("[request] give blocked: missing tile", { gameId, playerId, want, requestId: req.id });
-                      return;
-                    }
-                    dispatch({ type: "GIVE_TILE", tileId });
-                    pushGrants(gameId, { [req.from]: [want] })
-                      .then(() => resolveTileRequest(gameId, req.id, true, playerId))
-                      .catch((err) => {
-                        console.error("[request] give failed", { gameId, playerId, want, requestId: req.id, err });
-                        setFlash("Give failed");
-                      });
-                  }}
+                {req.from !== playerId && <button
+                  onClick={() => { void giveForRequest(req); }}
                   style={{
                     padding: "6px 10px",
                     borderRadius: 10,
@@ -1339,7 +1407,7 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
                   }}
                 >
                   Give
-                </button>
+                </button>}
               </div>
             );
           })}
@@ -1400,25 +1468,12 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
                   }}
                 >
                   <span>{req.from === playerId ? "You" : nicknameFor(req.from)} wants {want}</span>
-                  <button
-                    onClick={() => {
-                      if (!tileId) {
-                        setFlash("You don't have that letter");
-                        console.warn("[request] give blocked: missing tile", { gameId, playerId, want, requestId: req.id });
-                        return;
-                      }
-                      dispatch({ type: "GIVE_TILE", tileId });
-                      pushGrants(gameId, { [req.from]: [want] })
-                        .then(() => resolveTileRequest(gameId, req.id, true, playerId))
-                        .catch((err) => {
-                          console.error("[request] give failed", { gameId, playerId, want, requestId: req.id, err });
-                          setFlash("Give failed");
-                        });
-                    }}
+                  {req.from !== playerId && <button
+                    onClick={() => { void giveForRequest(req); }}
                     style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #e5e7eb", background: tileId ? "#2563eb" : "#e5e7eb", color: tileId ? "white" : "#6b7280", fontWeight: 800 }}
                   >
                     Give
-                  </button>
+                  </button>}
                 </div>
               );
             })}
@@ -1702,27 +1757,40 @@ export default function Game({ gameId, playerId, nickname: _nickname, onExitToLo
             <div
               className="w-35 h-20 bg-red-200 border border-red-400 rounded flex items-center justify-center text-sm"
               style={{ minWidth: 80 }}
-              title="Drop a rack tile here to dump it and draw replacement(s)"
+              title={state.bag.length < MIN_BAG_FOR_DUMP
+                ? `Dumping needs at least ${MIN_BAG_FOR_DUMP} tiles in the bag`
+                : "Drop a rack tile here to dump it and draw replacement(s)"}
               onDragOver={(e) => e.preventDefault()}
               onDrop={async (e) => {
                 if (isSpectating) return;
+                if (state.status.phase === "banana-split") return;
                 const id = e.dataTransfer.getData("application/tile-id") as TileId;
                 if (!id) return;
                 const tile = state.tiles[id];
                 if (!tile || tile.owner !== state.selfId) return;
+                if (state.bag.length < MIN_BAG_FOR_DUMP) {
+                  setFlash(`Need ${MIN_BAG_FOR_DUMP}+ tiles in the bag to dump`);
+                  return;
+                }
+                // One dump per tile at a time: a second drop before the first returns must not re-add its letter
+                if (dumpingRef.current.has(id)) return;
+                dumpingRef.current.add(id);
                 try {
-                  const drawn = await dumpAndDraw(gameId, [tile.letter]);
-                  if (drawn.length === 0) {
-                    setFlash("No tiles to draw");
+                  const { ok, drawn } = await dumpAndDraw(gameId, [tile.letter]);
+                  if (!ok) {
+                    dumpingRef.current.delete(id);
+                    setFlash(`Need ${MIN_BAG_FOR_DUMP}+ tiles in the bag to dump`);
                     return;
                   }
+                  // Tile ids are unique, so a dumped id stays in the guard set for good
                   dispatch({ type: "APPLY_DUMP", tileIds: [id], newLetters: drawn });
                 } catch (err) {
+                  dumpingRef.current.delete(id);
                   setFlash("Dump failed");
                 }
               }}
             >
-              Dump
+              <span style={{ opacity: state.bag.length < MIN_BAG_FOR_DUMP ? 0.5 : 1 }}>Dump</span>
             </div>
           </div>
         </div>
