@@ -29,15 +29,13 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
 
-  // /dojo/, /formality/, /sleepier/ and /athletes/ are separate pages, not the
-  // React shell. Keep their HTML and assets out of STRUM's offline shell/cache (a
-  // navigation to them must not be stored as "/"). /sleeper/ is the puzzle app's
-  // old address, which now only loads it from /sleepier/.
+  // /dojo/, /formality/ and /sleepier/ are separate apps with their own service workers.
+  // Keep their HTML and assets out of STRUM's offline shell/cache. /sleeper/ is the
+  // puzzle app's old address, which now only loads it from /sleepier/.
   if (url.pathname.startsWith("/dojo/") || url.pathname === "/formality" ||
       url.pathname.startsWith("/formality/") || url.pathname === "/sleepier" ||
       url.pathname.startsWith("/sleepier/") || url.pathname === "/sleeper" ||
-      url.pathname.startsWith("/sleeper/") || url.pathname === "/athletes" ||
-      url.pathname.startsWith("/athletes/")) return;
+      url.pathname.startsWith("/sleeper/")) return;
 
   if (event.request.mode === "navigate") {
     event.respondWith((async () => {
