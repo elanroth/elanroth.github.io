@@ -61,6 +61,16 @@
     "hilojackMeta": {
       ".read": true,
       ".write": true
+    },
+    "sleepier": {
+      "plays": {
+        "$device": {
+          "$game": {
+            ".write": "newData.exists()",
+            ".validate": "newData.hasChildren(['id', 'n', 'cages', 'solution', 'log']) && newData.child('id').val() === $game && newData.child('n').isNumber() && newData.child('n').val() >= 3 && newData.child('n').val() <= 9 && newData.child('solution').isString() && newData.child('solution').val().length <= 81"
+          }
+        }
+      }
     }
   }
 }
