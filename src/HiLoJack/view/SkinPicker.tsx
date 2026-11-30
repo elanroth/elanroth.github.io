@@ -1,26 +1,35 @@
 import { useEffect, useState } from "react";
+import { ForgeThemeToggle } from "./forgeTheme";
 
-export type SkinId = "A" | "B" | "C";
+export type SkinId = "A" | "B";
 
 const STORAGE_KEY = "hilojack_skin";
 
 export function useSkin(): [SkinId, (id: SkinId) => void] {
   const [skin, setSkin] = useState<SkinId>(() => {
     if (typeof window === "undefined") return "A";
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return stored === "A" || stored === "B" || stored === "C" ? stored : "A";
+    try {
+      // "C" (the retired Suit Radar skin) and anything unknown migrate to A.
+      const stored = localStorage.getItem(STORAGE_KEY);
+      return stored === "B" ? "B" : "A";
+    } catch {
+      return "A";
+    }
   });
   useEffect(() => {
     if (typeof window === "undefined") return;
-    localStorage.setItem(STORAGE_KEY, skin);
+    try {
+      localStorage.setItem(STORAGE_KEY, skin);
+    } catch {
+      /* ignore */
+    }
   }, [skin]);
   return [skin, setSkin];
 }
 
 const LABELS: Record<SkinId, string> = {
   A: "Felt Table",
-  B: "Top-Down Minimal",
-  C: "Suit Radar",
+  B: "Forge",
 };
 
 export function SkinPicker({
@@ -33,7 +42,7 @@ export function SkinPicker({
   return (
     <div className="fixed top-2 left-2 z-50 p-2 rounded bg-black/70 text-white text-[11px] flex items-center gap-1 backdrop-blur-sm">
       <span className="opacity-60 mr-1">skin:</span>
-      {(["A", "B", "C"] as SkinId[]).map((id) => (
+      {(["A", "B"] as SkinId[]).map((id) => (
         <button
           key={id}
           onClick={() => onChange(id)}
@@ -42,9 +51,10 @@ export function SkinPicker({
             value === id ? "bg-amber-400 text-slate-900 font-semibold" : "bg-slate-700 hover:bg-slate-600"
           }`}
         >
-          {id}
+          {id} <span className="opacity-70">{LABELS[id]}</span>
         </button>
       ))}
+      {value === "B" && <ForgeThemeToggle />}
     </div>
   );
 }

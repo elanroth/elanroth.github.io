@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Name 2000 Athletes</title>
+<meta name="description" content="Elan's attempt to name 2000 athletes from memory. A read-only snapshot of the roster.">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg: #f6f4ef; --panel: rgba(255,255,255,.86); --ink: #0f172a; --muted: #64627a;
+    --line: rgba(15,23,42,.08); --accent: #4a3590; --accent-soft: #e7e1f3; --accent-ink: #291d5f;
+    --shadow-soft: 0 18px 40px -24px rgba(41,29,95,.35);
+    --font-display: "Fraunces", Georgia, serif; --font-ui: "Inter", -apple-system, system-ui, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15131c; --panel: rgba(30,27,40,.9); --ink: #ece9f5; --muted: #a39fb8; --line: rgba(236,233,245,.1);
+      --accent: #b9a8ec; --accent-soft: #2b2340; --accent-ink: #d9cdfb; --shadow-soft: 0 18px 40px -24px rgba(0,0,0,.7);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #15131c; --panel: rgba(30,27,40,.9); --ink: #ece9f5; --muted: #a39fb8; --line: rgba(236,233,245,.1);
+    --accent: #b9a8ec; --accent-soft: #2b2340; --accent-ink: #d9cdfb; --shadow-soft: 0 18px 40px -24px rgba(0,0,0,.7);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font-ui);
+    background-image: radial-gradient(900px 400px at 10% -10%, var(--accent-soft), transparent 70%);
+  }
+  .app { max-width: 1080px; margin: 0 auto; padding: 36px clamp(16px, 4vw, 48px) 64px; }
+  .hero { display: flex; gap: 2rem; align-items: flex-start; justify-content: space-between; margin-bottom: 1.6rem; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .28em; font-size: .65rem; color: var(--muted); margin: 0 0 .3rem; }
+  h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(1.6rem, 3.4vw, 2.3rem); margin: 0; line-height: 1.1; text-wrap: balance; }
+  .lede { margin: .6rem 0 0; color: var(--muted); max-width: 54ch; }
+  .lede a { color: var(--accent); }
+  .score-area { text-align: right; flex-shrink: 0; }
+  .score-label { font-size: .72rem; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .score-value { display: block; font-family: var(--font-display); font-size: 4.6rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+  .score-value small { font-size: 1.4rem; color: var(--muted); font-weight: 600; letter-spacing: 0; }
+  .score-sub { font-size: .8rem; color: var(--muted); margin-top: .1rem; }
+  .bar { height: 8px; border-radius: 999px; background: var(--accent-soft); margin: .7rem 0 0; overflow: hidden; }
+  .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; width: 0; transition: width .8s ease; }
+  .sport-counts { display: flex; flex-wrap: wrap; gap: .35rem; justify-content: flex-end; margin-top: .7rem; }
+  .pill { font-size: .75rem; padding: .2rem .65rem; border-radius: 999px; background: var(--accent-soft); color: var(--muted); }
+  .pill strong { color: var(--ink); font-weight: 600; }
+  .panel { background: var(--panel); border-radius: 22px; padding: 1.4rem; box-shadow: var(--shadow-soft); border: 1px solid var(--line); backdrop-filter: blur(8px); }
+  .tools { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-bottom: .9rem; }
+  .search { flex: 1 1 220px; border-radius: 12px; border: 1px solid var(--line); padding: .58rem .85rem; font: inherit; color: var(--ink); background: transparent; }
+  .search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .filters { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .filter { font: inherit; font-size: .78rem; padding: .3rem .75rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; display: inline-flex; gap: .35rem; align-items: center; }
+  .filter:hover { background: var(--accent-soft); color: var(--ink); }
+  .filter.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .filter .n { font-size: .68rem; font-weight: 600; padding: 0 .38rem; border-radius: 999px; background: rgba(127,127,127,.15); }
+  .filter:focus-visible, .search:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .section-label { display: flex; align-items: center; gap: .45rem; font-size: .7rem; text-transform: uppercase; letter-spacing: .13em; font-weight: 700; color: var(--muted); margin: .4rem 0 .5rem; padding-bottom: .4rem; border-bottom: 1px solid var(--line); }
+  .count { background: var(--accent-soft); border-radius: 999px; padding: .05rem .42rem; font-size: .68rem; color: var(--ink); }
+  .roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: .3rem; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; padding: .5rem .75rem; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); min-width: 0; }
+  .name { font-weight: 500; font-size: .92rem; flex: 1 1 auto; }
+  .tags { display: flex; gap: .3rem; flex-shrink: 0; margin-left: auto; }
+  .badge { font-size: .7rem; padding: .16rem .55rem; border-radius: 999px; white-space: nowrap; background: var(--accent-soft); color: var(--accent-ink); }
+  .badge.team { background: rgba(127,127,127,.12); color: var(--muted); max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+  .empty { color: var(--muted); padding: 1rem .2rem; margin: 0; }
+  footer { margin-top: 1.4rem; color: var(--muted); font-size: .82rem; }
+  footer a { color: var(--accent); }
+  @media (max-width: 760px) {
+    .hero { flex-direction: column; }
+    .score-area { text-align: left; }
+    .sport-counts { justify-content: flex-start; }
+    .badge.team { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hero">
+    <div>
+      <p class="eyebrow">2000 Athlete Challenge</p>
+      <h1>Name 2000 athletes from memory.</h1>
+      <p class="lede">Every name below came out of my head and was checked by Claude before it counted. This page is a read-only snapshot of the roster; the tool itself runs on my laptop.</p>
+    </div>
+    <div class="score-area">
+      <div class="score-label">Confirmed</div>
+      <span class="score-value"><span id="scoreValue">—</span> <small id="scoreGoal"></small></span>
+      <div class="score-sub" id="scoreSub"></div>
+      <div class="bar" aria-hidden="true"><span id="bar"></span></div>
+      <div class="sport-counts" id="sportCounts"></div>
+    </div>
+  </header>
+
+  <main class="panel">
+    <div class="tools">
+      <input class="search" id="search" type="search" placeholder="Search names…" aria-label="Search names">
+      <div class="filters" id="filters" role="group" aria-label="Filter by sport"></div>
+    </div>
+    <div class="section-label"><span id="listTitle">Confirmed</span><span class="count" id="listCount">0</span></div>
+    <div class="roster" id="roster"></div>
+    <p class="empty" id="empty" hidden>No one matches that.</p>
+  </main>
+
+  <footer>Snapshot updated <span id="updated">—</span>. Back to <a href="/?tab=games">elanroth.github.io</a>.</footer>
+</div>
+
+<script>
+(async () => {
+  const SPORTS = ["Basketball", "Soccer", "Baseball", "Football", "Hockey", "Tennis"];
+  const $ = (id) => document.getElementById(id);
+  let data;
+  try {
+    const res = await fetch("data.json", { cache: "no-cache" });
+    data = await res.json();
+  } catch {
+    $("empty").textContent = "Could not load the roster.";
+    $("empty").hidden = false;
+    return;
+  }
+  const players = data.players;
+  const counts = {};
+  for (const p of players) if (p.sport) counts[p.sport] = (counts[p.sport] || 0) + 1;
+
+  $("scoreValue").textContent = players.length.toLocaleString();
+  $("scoreGoal").textContent = "/ " + data.goal.toLocaleString();
+  $("scoreSub").textContent = `${data.entered.toLocaleString()} entered · ${(data.goal - players.length).toLocaleString()} to go`;
+  $("updated").textContent = new Date(data.updated + "T12:00:00").toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  requestAnimationFrame(() => { $("bar").style.width = Math.min(100, 100 * players.length / data.goal) + "%"; });
+  $("sportCounts").innerHTML = SPORTS.filter((s) => counts[s]).map((s) => `<span class="pill">${s} <strong>${counts[s]}</strong></span>`).join("");
+
+  let sport = "", q = "";
+  const filters = $("filters");
+  const mkFilter = (label, value, n) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "filter" + (value === sport ? " active" : ""); b.dataset.value = value;
+    b.innerHTML = label + (n ? ` <span class="n">${n}</span>` : "");
+    b.addEventListener("click", () => { sport = value; render(); });
+    return b;
+  };
+  const renderFilters = () => {
+    filters.replaceChildren(mkFilter("All", "", players.length), ...SPORTS.filter((s) => counts[s]).map((s) => mkFilter(s, s, counts[s])));
+  };
+  const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const render = () => {
+    renderFilters();
+    const needle = q.trim().toLowerCase();
+    const rows = players.filter((p) => (!sport || p.sport === sport) && (!needle || p.name.toLowerCase().includes(needle)));
+    $("listTitle").textContent = sport ? `Confirmed · ${sport}` : "Confirmed";
+    $("listCount").textContent = rows.length;
+    $("empty").hidden = rows.length > 0;
+    $("roster").innerHTML = rows.map((p) => `<div class="row"><span class="name">${esc(p.name)}</span><span class="tags">${p.team ? `<span class="badge team">${esc(p.team)}</span>` : ""}${p.sport ? `<span class="badge">${esc(p.sport)}</span>` : ""}</span></div>`).join("");
+  };
+  $("search").addEventListener("input", (e) => { q = e.target.value; render(); });
+  render();
+})();
+</script>
+</body>
+</html>

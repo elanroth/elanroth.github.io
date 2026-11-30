@@ -423,9 +423,10 @@ export function StrategyLabApp() {
       if (!response.ok) {
         throw new Error(payload.error ?? "Could not start the job.");
       }
-      if (payload.jobs && payload.jobs.length > 0) {
+      const newJobs = payload.jobs;
+      if (newJobs && newJobs.length > 0) {
         setRunningJobs((jobs) => {
-          const next = payload.jobs.concat(jobs);
+          const next = newJobs.concat(jobs);
           return next.filter((job, index, list) => list.findIndex((item) => item.id === job.id) === index);
         });
       }

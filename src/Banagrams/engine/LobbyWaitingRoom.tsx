@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { subscribeGame, setGameStatus, updateLobbyOptions } from "./firebase/rtdb";
 import type { LobbyChoice } from "./LobbyGate";
 import type { PlayerInfo, GameStatus, GameOptions } from "./types";
-import { DEFAULT_OPTIONS } from "./utils";
+import { DEFAULT_OPTIONS, startingHandProblem } from "./utils";
+import { clearSeat, saveSeat } from "./presence";
 
 export type LobbyWaitingRoomProps = {
   choice: LobbyChoice;
@@ -21,6 +22,13 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
   const [options, setOptions] = useState<GameOptions>(DEFAULT_OPTIONS);
   const [optionError, setOptionError] = useState<string | null>(null);
   const [savingOptions, setSavingOptions] = useState(false);
+  const [bagCount, setBagCount] = useState<number | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+
+  // Remember the seat so a refresh can come back to this lobby / game
+  useEffect(() => {
+    saveSeat({ gameId: choice.gameId, playerId: choice.playerId, nickname: choice.nickname });
+  }, [choice.gameId, choice.playerId, choice.nickname]);
 
   useEffect(() => {
     const unsub = subscribeGame(gameId, (snap) => {
@@ -29,6 +37,7 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
       setHostId(snap.hostId);
       setLobbyName(snap.lobbyName);
       setOptions(snap.options ?? DEFAULT_OPTIONS);
+      setBagCount(Array.isArray(snap.bag) ? snap.bag.length : 0);
       setOptionError(null);
       if (snap.status?.phase === "active") {
         onReady();
@@ -44,8 +53,16 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
       .map(([pid, info]) => ({ pid, nickname: info?.nickname || pid, isHost: pid === hostId }));
   }, [players, hostId]);
 
+  const playerCount = Object.keys(players).length;
+  const handProblem = bagCount === null ? null : startingHandProblem(options.startingHand, playerCount, bagCount);
+
   async function startGame() {
     if (!isHost) return;
+    if (handProblem) {
+      setStartError(handProblem);
+      return;
+    }
+    setStartError(null);
     setBusy(true);
     try {
       await setGameStatus(gameId, { phase: "active", updatedAt: Date.now() });
@@ -86,7 +103,7 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <button
                 type="button"
-                onClick={() => onExit?.()}
+                onClick={() => { clearSeat(); onExit?.(); }}
                 disabled={busy}
                 style={{
                   padding: "10px 12px",
@@ -118,7 +135,7 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
               <button
                 type="button"
                 onClick={startGame}
-                disabled={!isHost || busy || savingOptions}
+                disabled={!isHost || busy || savingOptions || !!handProblem}
                 style={{
                   padding: "10px 14px",
                   background: isHost ? "#2563eb" : "#9ca3af",
@@ -127,7 +144,7 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
                   borderRadius: 12,
                   boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
                   fontWeight: 800,
-                  cursor: isHost && !busy ? "pointer" : "not-allowed",
+                  cursor: isHost && !busy && !handProblem ? "pointer" : "not-allowed",
                 }}
               >
                 {isHost ? "Start" : "Waiting for host"}
@@ -255,6 +272,9 @@ export function LobbyWaitingRoom({ choice, onReady, onShowInstructions, onExit }
             </div>
 
             {optionError && <div style={{ color: "#b3261e", fontWeight: 700 }}>{optionError}</div>}
+            {(startError || handProblem) && (
+              <div style={{ color: "#b3261e", fontWeight: 700 }}>Not enough tiles to start: {handProblem ?? startError}</div>
+            )}
             {!isHost && <div style={{ color: "#6b7280", fontSize: 13 }}>Waiting for the host to start.</div>}
           </div>
         </div>

@@ -1,6 +1,6 @@
 import type { Coord, GameState, TileId, TileState, TilesById } from "./types";
 import { snapCoord, add } from "./coords";
-import { isOccupied, validateBoard } from "./board";
+import { isOccupied } from "./board";
 
 const startingLetters = "at"
 
@@ -51,50 +51,6 @@ export function drawTiles(state: GameState, count: number): GameState {
     nextTiles[t.id] = t; nextRack.push(t.id);
   }
   return { ...state, tiles: nextTiles, rack: nextRack, bag: remainingBag };
-}
-
-export function peel(state: GameState): GameState {
-  const words = state.dictionary.words;
-  if (!words) return state;
-  if (!validateBoard(state.tiles, words)) return state;
-  return drawTiles(state, 1)
-}
-
-export function dumpTiles(state: GameState, tileIds: readonly TileId[]): GameState {
-  if (tileIds.length === 0) return state;
-  const bag = state.bag.slice(); if (bag.length < 3) return state;
-
-  for (const id of tileIds) {
-    const t = state.tiles[id];
-    if (!t || t.owner !== state.selfId) return state;
-    if (t.location == "board") {
-      state = returnTileToRack(state, id)
-    }
-  }
-
-  const nextTiles: TilesById = { ...state.tiles };
-  const nextRack: TileId[] = [];
-  for (const id of state.rack) {
-    if (tileIds.includes(id)) delete nextTiles[id];
-    else nextRack.push(id);
-  }
-
-  for (const id of tileIds) bag.push(state.tiles[id].letter)
-
-  const drawCount = Math.min(3 * tileIds.length, 3 * bag.length);
-  for (let i = 0; i < drawCount; i++) {
-    const pick = Math.floor(Math.random() * bag.length);
-    const letter = bag[pick];
-    bag[pick] = bag[bag.length - 1]; bag.pop();
-    const newId = `t_${letter}_${Math.random().toString(36).slice(2)}`;
-    nextTiles[newId] = { id: newId, letter, pos: { x: 0, y: 0 }, location: "rack", owner: state.selfId };
-    nextRack.push(newId);
-  }
-
-  const nextSelection = { ...state.selection };
-  for (const id of tileIds) delete nextSelection[id];
-
-  return { ...state, tiles: nextTiles, rack: nextRack, bag, selection: nextSelection };
 }
 
 export function applyDump(state: GameState, tileIds: readonly TileId[], newLetters: string[]): GameState {
