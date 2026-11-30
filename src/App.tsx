@@ -253,13 +253,6 @@ const GAME_CARDS: GameCard[] = [
     imageUrl: "/images/HiLoJack_Photo.png",
     onOpen: openHiLoJackInNewTab,
   },
-  {
-    id: "athletes",
-    title: "Name 2000 Athletes",
-    description: "My attempt to name 2000 athletes from memory, each one checked by Claude before it counts.",
-    imageUrl: "/images/Athletes_Photo.png",
-    onOpen: openAthletesInNewTab,
-  },
 ];
 
 const talks = [
@@ -383,15 +376,7 @@ function LinkedInIcon() {
 }
 
 function openBanagramsInNewTab() {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "banagrams");
-    url.searchParams.set("full", "1");
-    window.open(url.toString(), "_blank", "noopener,noreferrer");
-  } catch {
-    // fallback: still try to open current path
-    window.open("?tab=banagrams&full=1", "_blank", "noopener,noreferrer");
-  }
+  openFullTabInNewTab("banagrams");
 }
 
 function openFormalityInNewTab() {
@@ -402,13 +387,11 @@ function openSleepierInNewTab() {
   window.open("/sleepier/", "_blank", "noopener,noreferrer");
 }
 
-function openAthletesInNewTab() {
-  window.open("/athletes/", "_blank", "noopener,noreferrer");
-}
-
 function openFullTabInNewTab(tab: TabId) {
+  // Build from the origin and path only: the current URL may carry ?post=…
+  // (a blog post), which initialNav would otherwise prefer over ?tab=.
   try {
-    const url = new URL(window.location.href);
+    const url = new URL(window.location.pathname, window.location.origin);
     url.searchParams.set("tab", tab);
     url.searchParams.set("full", "1");
     window.open(url.toString(), "_blank", "noopener,noreferrer");
@@ -430,36 +413,15 @@ function openCvInNewTab() {
 }
 
 function openSeqncInNewTab() {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "seqnc");
-    url.searchParams.set("full", "1");
-    window.open(url.toString(), "_blank", "noopener,noreferrer");
-  } catch {
-    window.open("?tab=seqnc&full=1", "_blank", "noopener,noreferrer");
-  }
+  openFullTabInNewTab("seqnc");
 }
 
 function openAnagramsInNewTab() {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "anagrams");
-    url.searchParams.set("full", "1");
-    window.open(url.toString(), "_blank", "noopener,noreferrer");
-  } catch {
-    window.open("?tab=anagrams&full=1", "_blank", "noopener,noreferrer");
-  }
+  openFullTabInNewTab("anagrams");
 }
 
 function openWordsWordsInNewTab() {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "wordswords");
-    url.searchParams.set("full", "1");
-    window.open(url.toString(), "_blank", "noopener,noreferrer");
-  } catch {
-    window.open("?tab=wordswords&full=1", "_blank", "noopener,noreferrer");
-  }
+  openFullTabInNewTab("wordswords");
 }
 
 function openGodInNewTab() {
@@ -467,14 +429,7 @@ function openGodInNewTab() {
 }
 
 function openGuitarInNewTab() {
-  try {
-    const url = new URL(window.location.href);
-    url.searchParams.set("tab", "guitar");
-    url.searchParams.set("full", "1");
-    window.open(url.toString(), "_blank", "noopener,noreferrer");
-  } catch {
-    window.open("?tab=guitar&full=1", "_blank", "noopener,noreferrer");
-  }
+  openFullTabInNewTab("guitar");
 }
 const initialNav = (() => {
   try {
