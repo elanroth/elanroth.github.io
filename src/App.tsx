@@ -232,11 +232,11 @@ const GAME_CARDS: GameCard[] = [
     onOpen: openFormalityInNewTab,
   },
   {
-    id: "sleeper",
-    title: "Sleeper",
+    id: "sleepier",
+    title: "Sleepier",
     description: "Arithmetic cage puzzles from 3×3 to 9×9. Add it to your home screen and it works offline.",
-    imageUrl: "/images/Sleeper_Photo.png",
-    onOpen: openSleeperInNewTab,
+    imageUrl: "/images/Sleepier_Photo.png",
+    onOpen: openSleepierInNewTab,
   },
 ];
 
@@ -376,8 +376,8 @@ function openFormalityInNewTab() {
   window.open("/formality/", "_blank", "noopener,noreferrer");
 }
 
-function openSleeperInNewTab() {
-  window.open("/sleeper/", "_blank", "noopener,noreferrer");
+function openSleepierInNewTab() {
+  window.open("/sleepier/", "_blank", "noopener,noreferrer");
 }
 
 function openCvInNewTab() {
