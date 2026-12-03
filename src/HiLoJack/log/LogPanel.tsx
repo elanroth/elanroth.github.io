@@ -29,13 +29,23 @@ export function LogPanel({
   logger,
   filename = "hilojack-log.json",
   defaultOpen = false,
+  open: openProp,
+  onOpenChange,
+  launcher = true,
 }: {
   logger: GameLogger;
   filename?: string;
   defaultOpen?: boolean;
+  // Controlled mode (used by the phone menu): the caller owns open/closed and
+  // nothing is read from or written to localStorage.
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  // false hides the floating "Log" button shown while closed.
+  launcher?: boolean;
 }) {
+  const controlled = openProp !== undefined;
   const entries = useLogEntries(logger);
-  const [open, setOpen] = useState<boolean>(() => {
+  const [openState, setOpenState] = useState<boolean>(() => {
     try {
       const v = localStorage.getItem("hilojack_log_open");
       return v === null ? defaultOpen : v === "1";
@@ -43,27 +53,34 @@ export function LogPanel({
       return defaultOpen;
     }
   });
+  const open = controlled ? !!openProp : openState;
+  const setOpen = (next: boolean | ((o: boolean) => boolean)) => {
+    if (controlled) onOpenChange?.(typeof next === "function" ? next(!!openProp) : next);
+    else setOpenState(next);
+  };
   const [hand, setHand] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (controlled) return;
     try {
       localStorage.setItem("hilojack_log_open", open ? "1" : "0");
     } catch {
       /* ignore */
     }
-  }, [open]);
+  }, [open, controlled]);
 
   useEffect(() => {
+    if (controlled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isTypingTarget(e.target)) return;
-      if (e.key === "l" || e.key === "L") setOpen((o) => !o);
+      if (e.key === "l" || e.key === "L") setOpenState((o) => !o);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [controlled]);
 
   const hands = useMemo(() => {
     const s = new Set<number>();
@@ -109,6 +126,7 @@ export function LogPanel({
     "px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/20 text-[11px] text-white";
 
   if (!open) {
+    if (!launcher) return null;
     return (
       <button
         onClick={() => setOpen(true)}
@@ -123,7 +141,7 @@ export function LogPanel({
   return (
     <div
       className="fixed bottom-3 right-3 z-[60] flex flex-col rounded-lg bg-zinc-950/95 text-zinc-100 shadow-2xl border border-white/15"
-      style={{ width: "min(500px, calc(100vw - 24px))", height: "min(40vh, 440px)" }}
+      style={{ width: "min(500px, calc(100vw - 24px))", height: controlled ? "min(60vh, 440px)" : "min(40vh, 440px)" }}
       data-testid="hlj-log-panel"
     >
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-white/10">

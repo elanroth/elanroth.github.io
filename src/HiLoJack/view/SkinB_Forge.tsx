@@ -16,6 +16,7 @@ import { relPos, rotationFor } from "./shared/orientation";
 import type { SkinProps } from "./shared/SkinProps";
 import { displayName, initialOf, teamMembers, teamShort } from "./shared/names";
 import { useForgeTheme } from "./forgeTheme";
+import { handStep, useViewport, type Viewport } from "./shared/useViewport";
 
 const SUIT_GLYPH: Record<Suit, string> = { C: "♣", D: "♦", H: "♥", S: "♠" };
 const FONT_HREF =
@@ -133,6 +134,17 @@ export const FORGE_CSS = `
   border: 2px dashed var(--felt-border); border-radius: 50%;
   background: radial-gradient(ellipse at center, var(--felt-fill) 0%, var(--glow-mid) 70%, var(--glow-0) 100%);
 }
+/* Phone layout: smaller seat tags, touch-sized buttons, panels never wider than the screen. */
+.hlj-forge.hlj-compact .hlj-panel { min-width: 0 !important; max-width: calc(100vw - 20px); }
+.hlj-forge.hlj-compact .hlj-btn { padding: 11px 15px; font-size: 12px; }
+.hlj-forge.hlj-compact .hlj-btn.hlj-btn--sm { padding: 0 11px; height: 36px; font-size: 10px; white-space: nowrap; }
+.hlj-forge.hlj-compact .hlj-seat { font-size: 13px; gap: 5px; padding: 2px 9px 2px 3px; box-shadow: 2px 2px 0 var(--seat-shadow); }
+.hlj-forge.hlj-compact .hlj-seat--active { box-shadow: 2px 2px 0 var(--hard); }
+.hlj-forge.hlj-compact .hlj-seat-tag { width: 18px; height: 18px; font-size: 10px; }
+.hlj-forge.hlj-compact .hlj-seat-bid { font-size: 11px; }
+.hlj-forge.hlj-compact .hlj-trump { padding: 0 10px; height: 36px; gap: 5px; font-size: 9px; letter-spacing: .12em; box-shadow: 2px 2px 0 var(--ink); }
+.hlj-forge.hlj-compact .hlj-panel-body { padding: 10px 12px; }
+@media (hover: none) { .hlj-forge .hlj-forge-card--click:hover { transform: none; } }
 /* Forge palette without the page background (used by overlays such as the hand reveal). */
 .hlj-forge.hlj-bare { background: transparent; background-image: none; }
 @keyframes hljForgeIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
@@ -192,7 +204,21 @@ const cardKey = (c: CardT) => `${c.suit}${c.rank}`;
 
 // ---------- sub-components ----------
 
-function SeatTag({ state, seat, localSeat, active }: { state: GameState; seat: Seat; localSeat: Seat; active: boolean }) {
+function SeatTag({
+  state,
+  seat,
+  localSeat,
+  active,
+  stacked,
+}: {
+  state: GameState;
+  seat: Seat;
+  localSeat: Seat;
+  active: boolean;
+  // Phone side seats: the bid / pitching note goes under the name, so the tag
+  // stays narrow enough to leave the table clear.
+  stacked?: boolean;
+}) {
   const p = state.phase;
   let note: string | null = null;
   if (p.kind === "bidding" && p.bids[seat] !== undefined) {
@@ -201,11 +227,28 @@ function SeatTag({ state, seat, localSeat, active }: { state: GameState; seat: S
   } else if ((p.kind === "playing" || p.kind === "scoring") && p.pitcher === seat) {
     note = `pitching ${p.bid}`;
   }
+  const isDealer = state.dealerSeat === seat && p.kind !== "lobby";
+  if (stacked) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
+        <div className={`hlj-seat ${active ? "hlj-seat--active" : ""}`}>
+          <span className="hlj-seat-tag">{initialOf(state, seat, localSeat)}</span>
+          <span>{displayName(state, seat, localSeat)}</span>
+        </div>
+        {(isDealer || note) && (
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", lineHeight: 1.25 }}>
+            {isDealer && <span className="hlj-label" style={{ fontSize: 9 }}>dealer</span>}
+            {note && <span className="hlj-seat-bid">{note}</span>}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className={`hlj-seat ${active ? "hlj-seat--active" : ""}`}>
       <span className="hlj-seat-tag">{initialOf(state, seat, localSeat)}</span>
       <span>{displayName(state, seat, localSeat)}</span>
-      {state.dealerSeat === seat && p.kind !== "lobby" && (
+      {isDealer && (
         <span className="hlj-label" style={{ fontSize: 9 }}>dealer</span>
       )}
       {note && <span className="hlj-seat-bid">{note}</span>}
@@ -232,7 +275,7 @@ function PartnerHand({ count }: { count: number }) {
 }
 
 // Opponents' backs: landscape (rotated 90°) cards in a vertical stack.
-function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
+function SideHand({ count, side, compact }: { count: number; side: "left" | "right"; compact?: boolean }) {
   const tilt = side === "left" ? 18 : -18;
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -240,8 +283,8 @@ function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
         <div
           key={i}
           style={{
-            width: 62,
-            height: 26,
+            width: compact ? 48 : 62,
+            height: compact ? 19 : 26,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -249,7 +292,7 @@ function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
           }}
         >
           <div style={{ transform: "rotate(90deg)" }}>
-            <CardFace variant="forge" size="sm" faceDown />
+            <CardFace variant="forge" size={compact ? "xs" : "sm"} faceDown />
           </div>
         </div>
       ))}
@@ -257,8 +300,14 @@ function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
   );
 }
 
-function LocalHand({ state, localSeat, dispatch }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"] }) {
+function LocalHand({ state, localSeat, dispatch, vp }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"]; vp: Viewport }) {
   const raw = state.hands[localSeat] ?? [];
+  // Large cards overlap as much as needed to fit a phone's width; a landscape
+  // phone has no height to spare, so it gets medium cards.
+  const size = vp.short ? "md" : "lg";
+  const cardW = vp.short ? 62 : 84;
+  const step = handStep(raw.length, cardW, cardW - 10, vp.w - 56);
+  const deg = vp.compact ? 3 : 4;
   const hand = sortedForDisplay(raw);
   const phase = state.phase;
   const myTurn = phase.kind === "playing" && nextToPlay(phase) === localSeat;
@@ -276,15 +325,15 @@ function LocalHand({ state, localSeat, dispatch }: { state: GameState; localSeat
           <div
             key={cardKey(card)}
             style={{
-              marginLeft: i ? -10 : 0,
-              transform: `translateY(${Math.abs(off) * 4}px) rotate(${off * 4}deg)`,
+              marginLeft: i ? step - cardW : 0,
+              transform: `translateY(${Math.abs(off) * 4}px) rotate(${off * deg}deg)`,
               transformOrigin: "50% 120%",
               zIndex: i,
             }}
           >
             <CardFace
               variant="forge"
-              size="lg"
+              size={size}
               card={card}
               highlight={playable}
               disabled={myTurn && !playable}
@@ -323,7 +372,7 @@ function CenterPanel({ state, localSeat, dispatch }: { state: GameState; localSe
   const p = state.phase;
   if (p.kind === "playing" && p.trump === null) {
     return (
-      <div className="hlj-panel" style={{ maxWidth: 320 }}>
+      <div className="hlj-panel" style={{ maxWidth: "min(320px, calc(100vw - 130px))" }}>
         <div className="hlj-panel-head"><h3>Opening lead</h3><span className="hlj-count">bid {p.bid}</span></div>
         <div className="hlj-panel-body" style={{ fontFamily: "var(--serif)", fontSize: 16, textAlign: "center" }}>
           {p.pitcher === localSeat
@@ -418,17 +467,31 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
     right: SEATS.find((s) => relPos(s, localSeat) === "right") as Seat,
   };
   const n = (s: Seat) => state.hands[s]?.length ?? 0;
+  const vp = useViewport();
+  const { compact, short } = vp;
 
   return (
-    <div className="hlj-forge relative w-full h-full min-h-screen overflow-hidden" data-theme={theme}>
+    <div
+      className={`hlj-forge relative w-full h-full overflow-hidden select-none ${compact ? "hlj-compact" : ""}`}
+      style={{ touchAction: "manipulation" }}
+      data-theme={theme}
+    >
       <style>{FORGE_CSS}</style>
 
       {/* table oval */}
-      <div className="hlj-felt absolute pointer-events-none" style={{ left: "14%", right: "14%", top: "20%", bottom: "24%" }} />
+      <div className="hlj-felt absolute pointer-events-none" style={compact ? { left: "5%", right: "5%", top: "21%", bottom: "27%" } : { left: "14%", right: "14%", top: "20%", bottom: "24%" }} />
 
       {/* top-left: score + trump (offset below the fixed SkinPicker) */}
-      <div className="absolute z-30" style={{ top: 52, left: 16, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }}>
-        <ScoreBoard state={state} localSeat={localSeat} variant="forge" />
+      {/* Phone: one top bar — menu button (GameChrome), score, trump, last trick. */}
+      <div
+        className="absolute z-30"
+        style={
+          compact
+            ? { top: 8, left: 52, display: "flex", gap: 8, alignItems: "center" }
+            : { top: 52, left: 16, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }
+        }
+      >
+        <ScoreBoard state={state} localSeat={localSeat} variant="forge" compact={compact} />
         {trump && (
           <div className="hlj-trump" title="Trump">
             Trump <b>{SUIT_GLYPH[trump]}</b>
@@ -436,34 +499,39 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         )}
       </div>
 
-      <div className="absolute z-30" style={{ top: 16, right: 16 }}>
-        <LastTrickButton state={state} localSeat={localSeat} variant="forge" />
+      <div className="absolute z-30" style={compact ? { top: 8, right: 10 } : { top: 16, right: 16 }}>
+        <LastTrickButton state={state} localSeat={localSeat} variant="forge" compact={compact} />
       </div>
 
       {devPhaseSwitcher}
 
       {/* partner */}
-      <div className="absolute left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2" style={{ top: 14 }}>
+      <div className="absolute left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2" style={{ top: short ? 10 : compact ? 54 : 14 }}>
         <SeatTag state={state} seat={seatAt.top} localSeat={localSeat} active={active === seatAt.top} />
-        <PartnerHand count={n(seatAt.top)} />
+        {/* A phone held sideways has no room for the partner's card backs. */}
+        {!short && <PartnerHand count={n(seatAt.top)} />}
       </div>
 
       {/* left / right opponents */}
-      <div className="absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={{ left: 16 }}>
-        <SeatTag state={state} seat={seatAt.left} localSeat={localSeat} active={active === seatAt.left} />
-        <SideHand count={n(seatAt.left)} side="left" />
+      <div className="absolute -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={compact ? { left: 4, top: "41%" } : { left: 16, top: "50%" }}>
+        <SeatTag state={state} seat={seatAt.left} localSeat={localSeat} active={active === seatAt.left} stacked={compact} />
+        <SideHand count={n(seatAt.left)} side="left" compact={compact} />
       </div>
-      <div className="absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={{ right: 16 }}>
-        <SeatTag state={state} seat={seatAt.right} localSeat={localSeat} active={active === seatAt.right} />
-        <SideHand count={n(seatAt.right)} side="right" />
+      <div className="absolute -translate-y-1/2 z-20 flex flex-col items-center gap-3" style={compact ? { right: 8, top: "41%" } : { right: 16, top: "50%" }}>
+        <SeatTag state={state} seat={seatAt.right} localSeat={localSeat} active={active === seatAt.right} stacked={compact} />
+        <SideHand count={n(seatAt.right)} side="right" compact={compact} />
       </div>
 
       {/* played cards */}
       <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
-        <div className="relative" style={{ width: "56%", height: "52%", marginTop: "-4%" }}>
+        <div className="relative" style={short ? { width: "40%", height: "40%", marginTop: -72 } : compact ? { width: "86%", height: "44%", marginTop: "-12%" } : { width: "56%", height: "52%", marginTop: "-4%" }}>
           <PlayedTrick state={state} localSeat={localSeat} />
           {state.phase.kind === "playing" && state.phase.trick.cards.length === 4 && (
-            <div className="pointer-events-auto" style={{ position: "absolute", left: "50%", top: "calc(68% + 56px)", transform: "translateX(-50%)", zIndex: 25 }}>
+            <div className="pointer-events-auto" style={
+                short
+                  ? { position: "absolute", left: "100%", top: "50%", transform: "translate(16px, -50%)", zIndex: 25, whiteSpace: "nowrap" }
+                  : { position: "absolute", left: "50%", top: "calc(68% + 56px)", transform: "translateX(-50%)", zIndex: 25 }
+              }>
               <button className="hlj-btn hlj-btn--solid" onClick={() => dispatch({ type: "RESOLVE_TRICK" })}>
                 Next trick →
               </button>
@@ -482,11 +550,14 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
       </div>
 
       {/* you */}
-      <div className="absolute left-0 right-0 z-30 flex flex-col items-center gap-3" style={{ bottom: 16 }}>
+      <div
+        className={`absolute left-0 right-0 z-30 flex flex-col items-center ${compact ? "gap-2" : "gap-3"}`}
+        style={{ bottom: compact ? "calc(8px + env(safe-area-inset-bottom, 0px))" : 16 }}
+      >
         {state.phase.kind === "bidding" && (
-          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" />
+          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" compact={compact} />
         )}
-        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} />
+        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} />
         <SeatTag state={state} seat={localSeat} localSeat={localSeat} active={active === localSeat} />
       </div>
     </div>

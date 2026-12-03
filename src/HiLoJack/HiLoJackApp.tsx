@@ -8,7 +8,7 @@ import { PhaseSwitcher } from "./view/shared/PhaseSwitcher";
 import { FIXTURES, type FixturePhase } from "./view/shared/__fixtures__/midHand";
 import { deriveBotSeats, useBotDriver } from "./bot/useBotDriver";
 import { PracticeApp } from "./practice/PracticeApp";
-import { LogPanel } from "./log/LogPanel";
+import { GameChrome } from "./view/GameChrome";
 import { RevealFooter, RevealView, useHandReveal } from "./view/reveal/HandReveal";
 import { useForgeTheme } from "./view/forgeTheme";
 
@@ -38,7 +38,7 @@ function DevApp() {
   const [fixturePhase, setFixturePhase] = useState<FixturePhase>("playing");
   const SkinView = SKINS[skin];
   return (
-    <div className="relative w-full h-screen overflow-hidden">
+    <div className="fixed inset-0 overflow-hidden">
       <SkinPicker value={skin} onChange={setSkin} />
       <SkinView
         state={FIXTURES[fixturePhase]}
@@ -74,8 +74,7 @@ function OnlineApp() {
   // Live mode: lobby until seated AND past the lobby phase, then the skin.
   if (game.localSeat && game.state.phase.kind !== "lobby") {
     return (
-      <div className="relative w-full h-screen overflow-hidden">
-        <SkinPicker value={skin} onChange={setSkin} />
+      <div className="fixed inset-0 overflow-hidden">
         <SkinView
           state={game.state}
           localSeat={game.localSeat}
@@ -107,7 +106,12 @@ function OnlineApp() {
             />
           </div>
         )}
-        <LogPanel logger={game.logger} filename={`hilojack-${gameId ?? "online"}.json`} />
+        <GameChrome
+          skin={skin}
+          setSkin={setSkin}
+          logger={game.logger}
+          logFilename={`hilojack-${gameId ?? "online"}.json`}
+        />
       </div>
     );
   }

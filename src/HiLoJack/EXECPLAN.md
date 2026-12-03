@@ -463,6 +463,13 @@ Append entries with an ISO date and the milestone code. Do not edit prior entrie
   - `HandReveal.tsx` now always renders the flip cards; `shell.tsx`, `useReveal.ts` and `revealModel.ts` are kept.
   - The fixture test was dropped. 154/154 HiLoJack tests pass and tsc is clean.
 
+- [x] **2026-12-03** — User-requested: **phone layout** (practice and online, both skins).
+  - `view/shared/useViewport.ts`: `compact` (width < 640 or height < 500) and `short` (height < 500, a phone held sideways), plus `handStep`, which overlaps the local hand just enough to fit the screen width.
+  - `view/GameChrome.tsx` owns everything around the table. Desktop is unchanged (skin picker top-left, practice toolbar bottom-left, Log bottom-right). On a phone those three covered the hand, so they collapse into one ☰ button that opens a bottom sheet (practice controls, skin and Forge theme, Event log). `LogPanel` gained optional controlled `open` / `onOpenChange` and `launcher={false}`; `SkinPicker` gained `inline`.
+  - Skins when `compact`: one top bar (☰, a one-row score, trump, last trick), partner below it, narrower side hands, a wider trick area, large hand cards, 44px bid buttons. When `short`: no partner card backs, medium hand cards, "Next trick" beside the trick instead of under it. Forge rules live under `.hlj-forge.hlj-compact`.
+  - The game containers are `fixed inset-0` (was `h-screen`, which is taller than the visible area under a phone's URL bar). The hand-result window scrolls when it is taller than the screen. Keyboard hints are hidden on phones.
+  - Checked by playing a full hand by touch in an emulated iPhone 13 (390×664), iPhone SE (320×568) and iPhone 13 landscape (750×342), both skins; desktop at 1280×800 is pixel-for-pixel the old layout. Not yet tried on a physical phone. 154/154 tests, tsc clean.
+
 ---
 
 ## 9. Surprises & Discoveries

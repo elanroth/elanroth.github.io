@@ -16,6 +16,7 @@ import { LastTrickButton } from "./shared/LastTrickButton";
 import { relPos, rotationFor } from "./shared/orientation";
 import type { SkinProps } from "./shared/SkinProps";
 import { displayName, teamMembers, teamShort } from "./shared/names";
+import { handStep, useViewport, type Viewport } from "./shared/useViewport";
 
 // ---------- helpers ----------
 
@@ -47,11 +48,11 @@ function currentTrump(phase: Phase): Suit | null {
 
 // Fan-curve helpers for the local hand. We use a mild arc so the hand looks
 // like it's being held in two hands rather than laid out flat.
-function fanTransform(idx: number, total: number): CSSProperties {
+function fanTransform(idx: number, total: number, degPerCard = 6): CSSProperties {
   if (total <= 1) return {};
   const mid = (total - 1) / 2;
   const offset = idx - mid;
-  const rot = offset * 6; // degrees per card
+  const rot = offset * degPerCard; // degrees per card
   const lift = -Math.abs(offset) * 4; // px — outer cards droop down
   return {
     transform: `translateY(${lift}px) rotate(${rot}deg)`,
@@ -79,7 +80,7 @@ function PartnerHand({ count }: { count: number }) {
   );
 }
 
-function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
+function SideHand({ count, side, compact }: { count: number; side: "left" | "right"; compact?: boolean }) {
   // A vertical stack of LANDSCAPE face-down cards — each card's long edge
   // runs horizontally, as if held by a player seated to the side of the table
   // facing inward. We don't rotate the container (the old version did, which
@@ -92,9 +93,9 @@ function SideHand({ count, side }: { count: number; side: "left" | "right" }) {
       {Array.from({ length: count }).map((_, i) => (
         <div
           key={i}
-          className="w-14 h-9 rounded-md bg-gradient-to-br from-indigo-700 to-indigo-950 border border-indigo-300/40 shadow-md"
+          className={`${compact ? "w-10 h-7" : "w-14 h-9"} rounded-md bg-gradient-to-br from-indigo-700 to-indigo-950 border border-indigo-300/40 shadow-md`}
           style={{
-            marginTop: i > 0 ? "-1.25rem" : 0,
+            marginTop: i > 0 ? (compact ? "-1rem" : "-1.25rem") : 0,
             transform: `perspective(420px) rotateY(${tilt}deg)`,
             transformOrigin: side === "left" ? "right center" : "left center",
           }}
@@ -146,11 +147,18 @@ function LocalHand({
   state,
   localSeat,
   dispatch,
+  vp,
 }: {
   state: GameState;
   localSeat: Seat;
   dispatch: SkinProps["dispatch"];
+  vp: Viewport;
 }) {
+  // Phone (portrait): big cards for thumbs, overlapped just enough to fit the
+  // screen width. Otherwise the original medium fan.
+  const big = vp.compact && !vp.short;
+  const cardW = big ? 80 : 56;
+  const step = handStep((state.hands[localSeat] ?? []).length, cardW, big ? 56 : 40, vp.w - 44);
   const rawHand = state.hands[localSeat] ?? [];
   const hand = sortedForDisplay(rawHand);
   const phase = state.phase;
@@ -169,7 +177,7 @@ function LocalHand({
   const legalSet = new Set(legal.map(cardKey));
 
   return (
-    <div className="flex justify-center items-end gap-[-1rem]">
+    <div className="flex justify-center items-end">
       {hand.map((card, i) => {
         const k = cardKey(card);
         const playable = isMyPlayTurn && legalSet.has(k);
@@ -177,12 +185,11 @@ function LocalHand({
         return (
           <div
             key={k + ":" + i}
-            style={fanTransform(i, hand.length)}
-            className="-ml-4 first:ml-0"
+            style={{ ...fanTransform(i, hand.length, big ? 3 : 6), marginLeft: i ? step - cardW : 0 }}
           >
             <CardFace
               card={card}
-              size="md"
+              size={big ? "lg" : "md"}
               disabled={disabled}
               highlight={playable}
               onClick={
@@ -220,7 +227,18 @@ function cardKey(c: CardT): string {
   return `${c.suit}${c.rank}`;
 }
 
-function TrumpBadge({ suit }: { suit: Suit }) {
+function TrumpBadge({ suit, compact }: { suit: Suit; compact?: boolean }) {
+  if (compact) {
+    return (
+      <div
+        className={`h-9 px-2 flex items-center gap-1 rounded-md bg-white/90 shadow text-xl font-bold leading-none ${SUIT_COLOR[suit]}`}
+        title="Trump"
+      >
+        <span className="text-[9px] uppercase tracking-wider text-slate-600">trump</span>
+        {SUIT_GLYPH[suit]}
+      </div>
+    );
+  }
   return (
     <div
       className={`px-2 py-1 rounded-md bg-white/90 shadow text-base font-bold ${SUIT_COLOR[suit]}`}
@@ -279,7 +297,7 @@ function OpeningLeadBanner({
   const pitcher = state.phase.pitcher;
   const isPitcher = pitcher === localSeat;
   return (
-    <div className="flex flex-col items-center gap-2 p-3 rounded-lg bg-black/40 text-white">
+    <div className="flex flex-col items-center gap-2 p-3 rounded-lg bg-black/40 text-white max-w-[min(420px,calc(100vw-120px))]">
       <div className="text-xs uppercase tracking-wider opacity-80 text-center">
         {isPitcher
           ? `You won the bid (${state.phase.bid}). Lead a card — its suit becomes trump.`
@@ -292,16 +310,18 @@ function OpeningLeadBanner({
 function NextTrickButton({
   state,
   dispatch,
+  compact,
 }: {
   state: GameState;
   dispatch: SkinProps["dispatch"];
+  compact?: boolean;
 }) {
   if (state.phase.kind !== "playing") return null;
   if (state.phase.trick.cards.length !== 4) return null;
   return (
     <button
       onClick={() => dispatch({ type: "RESOLVE_TRICK" })}
-      className="px-4 py-2 rounded-md bg-amber-300 text-slate-900 font-semibold shadow hover:bg-amber-200 transition"
+      className={`${compact ? "px-5 py-3 whitespace-nowrap" : "px-4 py-2"} rounded-md bg-amber-300 text-slate-900 font-semibold shadow hover:bg-amber-200 transition`}
     >
       Next trick →
     </button>
@@ -441,6 +461,8 @@ export default function SkinA(props: SkinProps) {
   const phase = state.phase;
   const trump = currentTrump(phase);
   const active = activeSeat(state);
+  const vp = useViewport();
+  const { compact, short } = vp;
 
   // Figure out which seat sits at each compass position relative to local.
   const seatAt: Record<"bottom" | "top" | "left" | "right", Seat> = {
@@ -459,8 +481,9 @@ export default function SkinA(props: SkinProps) {
 
   return (
     <div
-      className="relative w-full h-full min-h-screen overflow-hidden text-white"
+      className="relative w-full h-full overflow-hidden text-white select-none"
       style={{
+        touchAction: "manipulation",
         background:
           "radial-gradient(ellipse at center, #065f46 0%, #064e3b 45%, #022c22 100%)",
       }}
@@ -469,10 +492,10 @@ export default function SkinA(props: SkinProps) {
       <div
         className="absolute pointer-events-none"
         style={{
-          left: "10%",
-          right: "10%",
-          top: "18%",
-          bottom: "18%",
+          left: compact ? "4%" : "10%",
+          right: compact ? "4%" : "10%",
+          top: compact ? "21%" : "18%",
+          bottom: compact ? "25%" : "18%",
           borderRadius: "50%",
           background:
             "radial-gradient(ellipse at center, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.55) 70%, rgba(0,0,0,0.65) 100%)",
@@ -482,48 +505,57 @@ export default function SkinA(props: SkinProps) {
 
       {/* Top-left: scoreboard + (when in play) trump badge */}
       {/* top-14 clears the fixed SkinPicker in the corner */}
-      <div className="absolute top-14 left-3 z-30 flex items-center gap-2">
-        <ScoreBoard state={state} localSeat={localSeat} />
-        {trump && <TrumpBadge suit={trump} />}
+      {/* Phone: one top bar — menu button (GameChrome), score, trump, last trick. */}
+      <div className={`absolute z-30 flex items-center gap-2 ${compact ? "top-2 left-[52px]" : "top-14 left-3"}`}>
+        <ScoreBoard state={state} localSeat={localSeat} compact={compact} />
+        {trump && <TrumpBadge suit={trump} compact={compact} />}
       </div>
 
       {/* Top-right: last-trick button. devPhaseSwitcher (if any) renders itself fixed
           at top-right too; we leave a margin to avoid stacking exactly atop it. */}
-      <div className="absolute top-3 right-3 z-30">
-        <LastTrickButton state={state} localSeat={localSeat} />
+      <div className={`absolute z-30 ${compact ? "top-2 right-2" : "top-3 right-3"}`}>
+        <LastTrickButton state={state} localSeat={localSeat} compact={compact} />
       </div>
 
       {/* Dev phase switcher (host responsibility — we just render it). */}
       {devPhaseSwitcher}
 
       {/* Partner (top) */}
-      <div className="absolute left-1/2 top-3 -translate-x-1/2 z-20 flex flex-col items-center gap-1">
+      <div className={`absolute left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 ${short ? "top-2.5" : compact ? "top-[52px]" : "top-3"}`}>
         <SeatLabel state={state} seat={seatAt.top} localSeat={localSeat} highlight={active === seatAt.top} />
-        <PartnerHand count={handLen(seatAt.top)} />
+        {/* A phone held sideways has no room for the partner's card backs. */}
+        {!short && <PartnerHand count={handLen(seatAt.top)} />}
       </div>
 
       {/* Left opponent */}
-      <div className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
+      <div className={`absolute -translate-y-1/2 z-20 flex flex-col items-center gap-2 ${compact ? "left-1.5 top-[42%]" : "left-3 top-1/2"}`}>
         <SeatLabel state={state} seat={seatAt.left} localSeat={localSeat} highlight={active === seatAt.left} />
-        <SideHand count={handLen(seatAt.left)} side="left" />
+        <SideHand count={handLen(seatAt.left)} side="left" compact={compact} />
       </div>
 
       {/* Right opponent */}
-      <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
+      <div className={`absolute -translate-y-1/2 z-20 flex flex-col items-center gap-2 ${compact ? "right-1.5 top-[42%]" : "right-3 top-1/2"}`}>
         <SeatLabel state={state} seat={seatAt.right} localSeat={localSeat} highlight={active === seatAt.right} />
-        <SideHand count={handLen(seatAt.right)} side="right" />
+        <SideHand count={handLen(seatAt.right)} side="right" compact={compact} />
       </div>
 
       {/* Center: the table — played cards, phase-specific overlays */}
       <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
-        <div className="relative w-[60%] h-[55%]">
+        <div
+          className={`relative ${short ? "w-[40%] h-[40%]" : compact ? "w-[84%] h-[46%] -mt-[8%]" : "w-[60%] h-[55%]"}`}
+          style={short ? { marginTop: -72 } : undefined}
+        >
           <PlayedTrick state={state} localSeat={localSeat} />
           {/* Below the trick (not over South's played card). */}
           <div
-            className="absolute left-1/2 -translate-x-1/2 pointer-events-auto z-20"
-            style={{ top: "calc(65% + 52px)" }}
+            className="absolute pointer-events-auto z-20"
+            style={
+              short
+                ? { left: "100%", top: "50%", transform: "translate(12px, -50%)" }
+                : { left: "50%", top: "calc(65% + 52px)", transform: "translateX(-50%)" }
+            }
           >
-            <NextTrickButton state={state} dispatch={dispatch} />
+            <NextTrickButton state={state} dispatch={dispatch} compact={compact} />
           </div>
         </div>
       </div>
@@ -545,12 +577,15 @@ export default function SkinA(props: SkinProps) {
       </div>
 
       {/* Bottom: local user's hand + (when bidding) the bid panel */}
-      <div className="absolute left-0 right-0 bottom-3 z-30 flex flex-col items-center gap-3">
+      <div
+        className={`absolute left-0 right-0 z-30 flex flex-col items-center ${compact ? "gap-2" : "gap-3"}`}
+        style={{ bottom: compact ? "calc(8px + env(safe-area-inset-bottom, 0px))" : 12 }}
+      >
         {phase.kind === "bidding" && (
-          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} />
+          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} compact={compact} />
         )}
         <div className="flex flex-col items-center gap-1">
-          <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} />
+          <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} />
           <SeatLabel
             state={state}
             seat={localSeat}

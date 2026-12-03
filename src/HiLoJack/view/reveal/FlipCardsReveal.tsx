@@ -78,7 +78,7 @@ export default function FlipCardsReveal({ model, step, reduced, skin, theme, onS
   const them = useCountUp(model.delta.them, showTotals, reduced);
   return (
     <RevealShell skin={skin} theme={theme} reduced={reduced} onSkip={onSkip} style={{ display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,.28)" }}>
-      <div className={forge ? "hlj-panel" : ""} style={{ ...panelStyle(skin), width: "min(560px, calc(100% - 24px))" }}>
+      <div className={forge ? "hlj-panel" : ""} style={{ ...panelStyle(skin), width: "min(560px, calc(100% - 24px))", maxHeight: "calc(100% - 16px)", overflowY: "auto" }}>
         <div className={forge ? "hlj-panel-head" : ""} style={forge ? {} : { padding: "12px 18px 0", display: "flex" }}>
           <h3 style={labelStyle(skin)}>Hand {model.hand} · points</h3>
           <span className={forge ? "hlj-count" : ""} style={forge ? {} : { marginLeft: "auto", fontSize: 12, opacity: 0.7 }}>
