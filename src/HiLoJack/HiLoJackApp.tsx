@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Lobby } from "./Lobby";
 import { useGame } from "./controller/useGame";
 import { getOrCreateUid, getStoredNickname } from "./controller/identity";
@@ -26,8 +26,35 @@ function modeFromUrl(): Mode {
 //   ?tab=hilojack&full=1            → practice mode (you vs 3 bots, local, default)
 //   ?tab=hilojack&full=1&lobby=1    → online lobby (Firebase)
 //   ?tab=hilojack&full=1&hjdev=1    → fixture view with phase switcher
+// Makes "Add to Home Screen" on a phone behave like an app: the icon is named
+// Hi-Lo-Jack and opens full-screen at this URL (no browser bars).
+function useHomeScreenApp() {
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = "Hi-Lo-Jack";
+    const added: HTMLMetaElement[] = [];
+    const meta = (name: string, content: string) => {
+      if (document.querySelector(`meta[name="${name}"]`)) return;
+      const m = document.createElement("meta");
+      m.name = name;
+      m.content = content;
+      document.head.appendChild(m);
+      added.push(m);
+    };
+    meta("apple-mobile-web-app-capable", "yes");
+    meta("mobile-web-app-capable", "yes");
+    meta("apple-mobile-web-app-title", "Hi-Lo-Jack");
+    meta("apple-mobile-web-app-status-bar-style", "default");
+    return () => {
+      document.title = prevTitle;
+      for (const m of added) m.remove();
+    };
+  }, []);
+}
+
 export function HiLoJackApp() {
   const mode = useMemo(modeFromUrl, []);
+  useHomeScreenApp();
   if (mode === "dev") return <DevApp />;
   if (mode === "online") return <OnlineApp />;
   return <PracticeApp />;
