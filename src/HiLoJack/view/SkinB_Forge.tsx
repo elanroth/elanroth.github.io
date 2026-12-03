@@ -1,7 +1,7 @@
 // Skin B — "Forge". Elan's forge design system (paper + purple glow, white
 // surfaces with a 2px ink border and an offset purple hard shadow, accent-soft
-// section heads, Fraunces / Inter / JetBrains Mono). Same table geometry as
-// Skin A: you at the bottom, partner across, opponents left/right with rotated
+// section heads, Fraunces / Inter / JetBrains Mono). Table geometry:
+// you at the bottom, partner across, opponents left/right with rotated
 // backs. Shared components are reused with variant="forge".
 
 import { useEffect, type CSSProperties } from "react";

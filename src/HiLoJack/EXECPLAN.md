@@ -470,6 +470,8 @@ Append entries with an ISO date and the milestone code. Do not edit prior entrie
   - The game containers are `fixed inset-0` (was `h-screen`, which is taller than the visible area under a phone's URL bar). The hand-result window scrolls when it is taller than the screen. Keyboard hints are hidden on phones.
   - Checked by playing a full hand by touch in an emulated iPhone 13 (390×664), iPhone SE (320×568) and iPhone 13 landscape (750×342), both skins; desktop at 1280×800 is pixel-for-pixel the old layout. Not yet tried on a physical phone. 154/154 tests, tsc clean.
 
+- [x] **2026-12-03 (later)** — Elan: "I only want the purple version." **Forge is now the only skin.** Deleted `view/SkinA_Realistic.tsx`; `SkinId` is `"B"`, `useSkin` is constant (a stored `hilojack_skin = "A"` is ignored), and `SkinPicker` only offers the Forge theme (Light / Dusk / Dark). The `classic` variants in `view/shared/*` and the non-Forge branch of the hand reveal are now unused and can be deleted in a later cleanup. `HiLoJackApp` also sets the page title and the `apple-mobile-web-app-*` meta tags while mounted, so "Add to Home Screen" gives an icon named Hi-Lo-Jack that opens full-screen (not yet tried on a physical phone).
+
 ---
 
 ## 9. Surprises & Discoveries
