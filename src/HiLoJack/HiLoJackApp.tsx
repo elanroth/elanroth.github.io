@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Lobby } from "./Lobby";
 import { useGame } from "./controller/useGame";
 import { getOrCreateUid, getStoredNickname } from "./controller/identity";
@@ -8,7 +8,7 @@ import { PhaseSwitcher } from "./view/shared/PhaseSwitcher";
 import { FIXTURES, type FixturePhase } from "./view/shared/__fixtures__/midHand";
 import { deriveBotSeats, useBotDriver } from "./bot/useBotDriver";
 import { PracticeApp } from "./practice/PracticeApp";
-import { LogPanel } from "./log/LogPanel";
+import { GameChrome } from "./view/GameChrome";
 import { RevealFooter, RevealView, useHandReveal } from "./view/reveal/HandReveal";
 import { useForgeTheme } from "./view/forgeTheme";
 
@@ -26,8 +26,35 @@ function modeFromUrl(): Mode {
 //   ?tab=hilojack&full=1            → practice mode (you vs 3 bots, local, default)
 //   ?tab=hilojack&full=1&lobby=1    → online lobby (Firebase)
 //   ?tab=hilojack&full=1&hjdev=1    → fixture view with phase switcher
+// Makes "Add to Home Screen" on a phone behave like an app: the icon is named
+// Hi-Lo-Jack and opens full-screen at this URL (no browser bars).
+function useHomeScreenApp() {
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = "Hi-Lo-Jack";
+    const added: HTMLMetaElement[] = [];
+    const meta = (name: string, content: string) => {
+      if (document.querySelector(`meta[name="${name}"]`)) return;
+      const m = document.createElement("meta");
+      m.name = name;
+      m.content = content;
+      document.head.appendChild(m);
+      added.push(m);
+    };
+    meta("apple-mobile-web-app-capable", "yes");
+    meta("mobile-web-app-capable", "yes");
+    meta("apple-mobile-web-app-title", "Hi-Lo-Jack");
+    meta("apple-mobile-web-app-status-bar-style", "default");
+    return () => {
+      document.title = prevTitle;
+      for (const m of added) m.remove();
+    };
+  }, []);
+}
+
 export function HiLoJackApp() {
   const mode = useMemo(modeFromUrl, []);
+  useHomeScreenApp();
   if (mode === "dev") return <DevApp />;
   if (mode === "online") return <OnlineApp />;
   return <PracticeApp />;
@@ -38,7 +65,7 @@ function DevApp() {
   const [fixturePhase, setFixturePhase] = useState<FixturePhase>("playing");
   const SkinView = SKINS[skin];
   return (
-    <div className="relative w-full h-screen overflow-hidden">
+    <div className="fixed inset-0 overflow-hidden">
       <SkinPicker value={skin} onChange={setSkin} />
       <SkinView
         state={FIXTURES[fixturePhase]}
@@ -74,8 +101,7 @@ function OnlineApp() {
   // Live mode: lobby until seated AND past the lobby phase, then the skin.
   if (game.localSeat && game.state.phase.kind !== "lobby") {
     return (
-      <div className="relative w-full h-screen overflow-hidden">
-        <SkinPicker value={skin} onChange={setSkin} />
+      <div className="fixed inset-0 overflow-hidden">
         <SkinView
           state={game.state}
           localSeat={game.localSeat}
@@ -107,7 +133,12 @@ function OnlineApp() {
             />
           </div>
         )}
-        <LogPanel logger={game.logger} filename={`hilojack-${gameId ?? "online"}.json`} />
+        <GameChrome
+          skin={skin}
+          setSkin={setSkin}
+          logger={game.logger}
+          logFilename={`hilojack-${gameId ?? "online"}.json`}
+        />
       </div>
     );
   }

@@ -3,6 +3,7 @@ import { FORGE_CSS } from "../SkinB_Forge";
 import type { ForgeTheme } from "../forgeTheme";
 import type { RevealModel, Side } from "./revealModel";
 
+// "A" was the Felt Table skin (removed); its plain dark styling is kept as the non-Forge fallback.
 export type RevealSkin = "A" | "B";
 
 // The contract every reveal variant implements.
