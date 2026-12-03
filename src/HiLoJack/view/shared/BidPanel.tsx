@@ -6,11 +6,14 @@ export function BidPanel({
   localSeat,
   dispatch,
   variant = "classic",
+  compact = false,
 }: {
   state: GameState;
   localSeat: Seat;
   dispatch: (a: Action) => void;
   variant?: "classic" | "forge";
+  // Phone layout: touch-sized bid buttons.
+  compact?: boolean;
 }) {
   if (state.phase.kind !== "bidding") return null;
   const turn = state.phase.turn;
@@ -38,7 +41,7 @@ export function BidPanel({
           <span className="hlj-count">{state.dealerSeat === localSeat ? "you deal" : `${displayName(state, state.dealerSeat, localSeat)} deals`}</span>
         </div>
         <div className="hlj-panel-body" style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "center" }}>
-          <div style={{ display: "flex", gap: 10, fontFamily: "var(--mono)", fontSize: 12 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, fontFamily: "var(--mono)", fontSize: 12 }}>
             {bidOrder.map((s) => {
               const b = priorBids[s];
               return (
@@ -75,7 +78,7 @@ export function BidPanel({
   }
 
   return (
-    <div className="flex flex-col items-center gap-2 p-3 rounded-lg bg-black/30 text-white">
+    <div className={`flex flex-col items-center gap-2 rounded-lg text-white ${compact ? "p-2 bg-black/55" : "p-3 bg-black/30"}`}>
       <div className="text-xs uppercase tracking-wider opacity-70">
         {isMyTurn ? "Your bid" : `Waiting on ${displayName(state, turn, localSeat)}`}
       </div>
@@ -90,7 +93,7 @@ export function BidPanel({
               key={String(b)}
               disabled={disabled}
               onClick={() => dispatch({ type: "BID", seat: localSeat, bid: b })}
-              className={`px-3 py-1 rounded-md text-sm font-semibold ${
+              className={`${compact ? "min-w-[44px] px-3.5 py-2.5 text-base" : "px-3 py-1 text-sm"} rounded-md font-semibold ${
                 disabled ? "bg-slate-700 text-slate-400" : "bg-amber-400 text-slate-900 hover:bg-amber-300"
               }`}
             >

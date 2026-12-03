@@ -62,11 +62,11 @@ export function useForgeTheme(): [ForgeTheme, (t: ForgeTheme) => void] {
 
 // Three-segment control (Light · Dusk · Dark), shown next to the skin picker
 // while Forge is active.
-export function ForgeThemeToggle() {
+export function ForgeThemeToggle({ large = false }: { large?: boolean } = {}) {
   const [theme, setTheme] = useForgeTheme();
   return (
     <div
-      className="ml-2 flex items-center rounded overflow-hidden border border-white/20"
+      className={`${large ? "" : "ml-2 "}flex items-center rounded overflow-hidden border border-white/20`}
       role="radiogroup"
       aria-label="Forge theme"
       data-testid="hlj-forge-theme"
@@ -77,7 +77,7 @@ export function ForgeThemeToggle() {
           role="radio"
           aria-checked={theme === id}
           onClick={() => setTheme(id)}
-          className={`px-2 py-0.5 text-[11px] ${
+          className={`${large ? "px-3 py-2 text-sm" : "px-2 py-0.5 text-[11px]"} ${
             theme === id ? "bg-violet-300 text-slate-900 font-semibold" : "bg-slate-700 hover:bg-slate-600"
           }`}
         >

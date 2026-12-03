@@ -43,7 +43,7 @@ export function RevealFooter({
       <button className={cls} onClick={gameOver ? onClose : onContinue} data-testid="hlj-reveal-next">
         {gameOver ? "Close" : "Next hand →"}
       </button>
-      <span style={{ fontSize: 11, opacity: 0.7, color: skin === "B" ? "var(--muted)" : "rgba(255,255,255,.75)" }}>
+      <span className={autoFinish ? "" : "max-sm:hidden"} style={{ fontSize: 11, opacity: 0.7, color: skin === "B" ? "var(--muted)" : "rgba(255,255,255,.75)" }}>
         {gameOver ? "" : autoFinish ? "Auto-finish is on: next hand in a moment" : "Space / Enter"}
       </span>
     </div>
