@@ -253,6 +253,12 @@ while (Date.now() < deadline) {
 
   // Chaos, during hand 1 once trick play has started.
   if (CHAOS && ref.phase.kind === "playing" && ref.handsPlayed === 0) {
+    if (chaosStage === 0 && HUMANS < 3) {
+      // The refresh check uses the third client; with two humans go straight
+      // to the leave / cover / return checks instead of stalling at stage 0.
+      say("chaos: refresh check skipped (needs 3+ humans)");
+      chaosStage = 1;
+    }
     if (chaosStage === 0 && !reloadDone && HUMANS >= 3) {
       const c = clients[2];
       say(`chaos: ${c.name} refreshes the page`);

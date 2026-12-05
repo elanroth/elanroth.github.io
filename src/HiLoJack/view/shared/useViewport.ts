@@ -5,11 +5,16 @@ import { useEffect, useState } from "react";
 //   short   — little vertical room (landscape phone), so the hand stays small
 export type Viewport = { w: number; h: number; compact: boolean; short: boolean };
 
+export const COMPACT_MAX_W = 1000;
+
 function read(): Viewport {
   if (typeof window === "undefined") return { w: 1280, h: 800, compact: false, short: false };
   const w = window.innerWidth;
   const h = window.innerHeight;
-  return { w, h, compact: w < 640 || h < 500, short: h < 500 };
+  // Below ~1000px the desktop corner panel (bottom-left, ~235px wide) covers
+  // the first cards of a full hand (measured: 58px of overlap at 880px), so
+  // narrow laptop windows and tablets get the phone layout (panel in ☰) too.
+  return { w, h, compact: w < COMPACT_MAX_W || h < 500, short: h < 500 };
 }
 
 export function useViewport(): Viewport {

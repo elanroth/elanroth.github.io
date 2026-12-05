@@ -79,7 +79,15 @@ export function GameChrome({
               </button>
             </div>
             {panel && (
-              <div className="flex flex-col gap-3" data-testid="hlj-practice-bar">
+              // Buttons marked data-menu-close (New game, Redeal, …) also close
+              // the sheet, so the new deal isn't hidden behind it.
+              <div
+                className="flex flex-col gap-3"
+                data-testid="hlj-practice-bar"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("[data-menu-close]")) setMenuOpen(false);
+                }}
+              >
                 {panel}
               </div>
             )}
