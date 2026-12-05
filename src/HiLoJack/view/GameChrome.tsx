@@ -2,9 +2,10 @@ import { useState, type ReactNode } from "react";
 import { SkinPicker, type SkinId } from "./SkinPicker";
 import { LogPanel } from "../log/LogPanel";
 import type { GameLogger } from "../log/logger";
+import type { ClientLog } from "../log/clientLog";
 import { useViewport } from "./shared/useViewport";
 
-// Everything around the table that is not the game itself: the skin picker,
+// Everything around the table that is not the game itself: Settings,
 // the mode's own controls (`panel`, e.g. the practice toolbar) and the event log.
 //
 // Desktop: the three float in the corners, as before.
@@ -16,12 +17,14 @@ export function GameChrome({
   logger,
   logFilename,
   panel,
+  debug,
 }: {
   skin: SkinId;
   setSkin: (id: SkinId) => void;
   logger: GameLogger;
   logFilename: string;
   panel?: ReactNode;
+  debug?: ClientLog | null; // online games: structured debug log (LogPanel "Debug" tab)
 }) {
   const { compact } = useViewport();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -39,7 +42,7 @@ export function GameChrome({
             {panel}
           </div>
         )}
-        <LogPanel logger={logger} filename={logFilename} />
+        <LogPanel logger={logger} filename={logFilename} debug={debug} />
       </>
     );
   }
@@ -95,7 +98,7 @@ export function GameChrome({
         </div>
       )}
 
-      <LogPanel logger={logger} filename={logFilename} open={logOpen} onOpenChange={setLogOpen} launcher={false} />
+      <LogPanel logger={logger} filename={logFilename} open={logOpen} onOpenChange={setLogOpen} launcher={false} debug={debug} />
     </>
   );
 }

@@ -151,7 +151,7 @@ export const FORGE_CSS = `
 .hlj-forge .hlj-played { animation: hljForgeIn 180ms ease-out; }
 `;
 
-function useForgeFonts() {
+export function useForgeFonts() {
   useEffect(() => {
     if (typeof document === "undefined") return;
     if (document.querySelector(`link[data-hlj-forge-fonts]`)) return;
@@ -324,6 +324,8 @@ function LocalHand({ state, localSeat, dispatch, vp }: { state: GameState; local
         return (
           <div
             key={cardKey(card)}
+            data-testid={`hlj-card-${card.rank}${card.suit}`}
+            data-playable={playable ? "1" : "0"}
             style={{
               marginLeft: i ? step - cardW : 0,
               transform: `translateY(${Math.abs(off) * 4}px) rotate(${off * deg}deg)`,
@@ -532,7 +534,7 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
                   ? { position: "absolute", left: "100%", top: "50%", transform: "translate(16px, -50%)", zIndex: 25, whiteSpace: "nowrap" }
                   : { position: "absolute", left: "50%", top: "calc(68% + 56px)", transform: "translateX(-50%)", zIndex: 25 }
               }>
-              <button className="hlj-btn hlj-btn--solid" onClick={() => dispatch({ type: "RESOLVE_TRICK" })}>
+              <button className="hlj-btn hlj-btn--solid" onClick={() => dispatch({ type: "RESOLVE_TRICK" })} data-testid="hlj-next-trick">
                 Next trick →
               </button>
             </div>

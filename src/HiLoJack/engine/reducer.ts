@@ -63,6 +63,21 @@ export function reducer(state: GameState, action: Action): GameState {
       };
     }
 
+    case "REPLACE_SEAT": {
+      const occupant = state.players[action.seat];
+      if (!occupant || occupant.uid !== action.fromUid) return state;
+      if (!action.uid || action.uid === action.fromUid) return state;
+      // One seat per uid: never let a replacement seat someone twice.
+      if (SEATS.some((s) => s !== action.seat && state.players[s]?.uid === action.uid)) return state;
+      return {
+        ...state,
+        players: {
+          ...state.players,
+          [action.seat]: { uid: action.uid, nickname: action.nickname },
+        },
+      };
+    }
+
     case "START_HAND": {
       if (state.phase.kind !== "lobby" && state.phase.kind !== "scoring") return state;
       if (state.phase.kind === "scoring" && !state.phase.applied) return state;

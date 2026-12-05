@@ -61,6 +61,7 @@ export function BidPanel({
                   key={String(b)}
                   disabled={disabled}
                   onClick={() => dispatch({ type: "BID", seat: localSeat, bid: b })}
+                  data-testid={`hlj-bid-${b}`}
                   className={`hlj-btn ${isPass ? "" : "hlj-btn--solid"}`}
                   style={{ fontFamily: isPass ? undefined : "var(--mono)", minWidth: isPass ? 64 : 40 }}
                 >
@@ -93,6 +94,7 @@ export function BidPanel({
               key={String(b)}
               disabled={disabled}
               onClick={() => dispatch({ type: "BID", seat: localSeat, bid: b })}
+                  data-testid={`hlj-bid-${b}`}
               className={`${compact ? "min-w-[44px] px-3.5 py-2.5 text-base" : "px-3 py-1 text-sm"} rounded-md font-semibold ${
                 disabled ? "bg-slate-700 text-slate-400" : "bg-amber-400 text-slate-900 hover:bg-amber-300"
               }`}

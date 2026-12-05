@@ -153,6 +153,13 @@ export function rejectionReason(state: GameState, action: Action, n: Namer = sea
     case "LEAVE_SEAT":
       if (p.kind !== "lobby") return "game already started";
       return "seat not held by that player";
+    case "REPLACE_SEAT": {
+      const occ = state.players[action.seat];
+      if (!occ) return "seat is empty";
+      if (occ.uid !== action.fromUid) return `seat is now held by ${occ.nickname}, not the expected player`;
+      if (action.uid === action.fromUid) return "replacement is the same player";
+      return "that player already holds another seat";
+    }
     default:
       return "no-op";
   }
@@ -390,6 +397,10 @@ export function describeTransition(
       return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${action.nickname} sits down` }];
     case "LEAVE_SEAT":
       return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${n.name(action.seat)} left` }];
+    case "REPLACE_SEAT": {
+      const before = prev.players[action.seat]?.nickname ?? "open seat";
+      return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${action.nickname} takes over ${before}'s seat` }];
+    }
     case "SET_OPTIONS":
       return [
         { kind: "info", hand: H, trick: 0, seat: null, text: `options: target ${next.targetScore}` },

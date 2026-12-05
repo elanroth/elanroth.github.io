@@ -65,7 +65,12 @@ export type Action =
   | { type: "RESOLVE_TRICK" }
   | { type: "SCORE_HAND" }
   | { type: "SET_OPTIONS"; targetScore?: 7 | 11 | 21 }
-  | { type: "LEAVE_SEAT"; seat: Seat; uid: string };
+  | { type: "LEAVE_SEAT"; seat: Seat; uid: string }
+  // Hand a seat to someone else at any point in the game (online play: a bot
+  // takes over a disconnected player's seat, or the player takes it back).
+  // Compare-and-swap: applies only while the seat is held by `fromUid`, so two
+  // clients racing to take the same seat resolve to whichever lands first.
+  | { type: "REPLACE_SEAT"; seat: Seat; fromUid: string; uid: string; nickname: string };
 
 export function teamOf(seat: Seat): Team {
   return seat === "N" || seat === "S" ? "NS" : "EW";

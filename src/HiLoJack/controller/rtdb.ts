@@ -1,7 +1,10 @@
 import {
-  get, off, onChildAdded, onValue, push, ref, runTransaction, set,
+  child, get, off, onChildAdded, onChildRemoved, onDisconnect, onValue, push, ref, remove,
+  runTransaction, serverTimestamp, set, update,
 } from "firebase/database";
 import type { Action, Seat } from "../engine/types";
+import type { ClientLogEntry } from "../log/clientLog";
+import { nextActionKey } from "./actionLog";
 import { db } from "./firebase";
 
 const HJ = "hilojack";
@@ -121,4 +124,136 @@ export function subscribeActions(
   };
   onChildAdded(r, handler);
   return () => off(r, "child_added", handler);
+}
+
+// Like subscribeActions, but with each action's push key and removals, so the
+// caller can keep the log in key order (see actionLog.ts). A write the server
+// rejects is first shown locally and then removed again: onRemoved fires.
+export function subscribeActionLog(
+  gameId: string,
+  handlers: {
+    onAdded: (key: string, action: Action) => void;
+    onRemoved: (key: string) => void;
+    onError?: (err: Error) => void;
+  },
+): () => void {
+  const r = ref(db, `${HJ}/${gameId}/actions`);
+  const added = onChildAdded(
+    r,
+    (snap) => {
+      const v = snap.val() as { action?: Action } | null;
+      if (snap.key && v?.action) handlers.onAdded(snap.key, v.action);
+    },
+    (err) => handlers.onError?.(err),
+  );
+  const removed = onChildRemoved(r, (snap) => {
+    if (snap.key) handlers.onRemoved(snap.key);
+  });
+  return () => {
+    added();
+    removed();
+  };
+}
+
+// Writes an action and returns its key. The key is known (and the local
+// child_added has fired) before the server acknowledges; `acked` settles then.
+//
+// Keys are causally ordered after `afterKey`; see nextActionKey in actionLog.ts.
+export function pushActionKeyed(
+  gameId: string,
+  action: Action,
+  afterKey: string | null = null,
+): { key: string; acked: Promise<void> } {
+  const list = ref(db, `${HJ}/${gameId}/actions`);
+  const key = nextActionKey(push(list).key ?? "", afterKey);
+  const acked = set(child(list, key), { action, ts: Date.now() });
+  return { key, acked };
+}
+
+// ---- connection + presence ----
+
+// true / false as the client's socket to the database comes and goes.
+export function subscribeConnected(cb: (connected: boolean) => void): () => void {
+  return onValue(ref(db, ".info/connected"), (snap) => cb(snap.val() === true));
+}
+
+// Server time offset (ms) as estimated by the SDK, for log timestamps.
+export function subscribeServerOffset(cb: (offsetMs: number) => void): () => void {
+  return onValue(ref(db, ".info/serverTimeOffset"), (snap) => cb(Number(snap.val()) || 0));
+}
+
+export type PresenceEntry = { nickname: string; since: number | object; ua?: string };
+
+// Marks this page load as present in the room while connected. The server
+// removes the entry when the socket drops (tab closed, phone asleep, network
+// gone). Several page loads of one uid each get their own entry.
+export function trackPresence(
+  gameId: string,
+  uid: string,
+  clientId: string,
+  info: { nickname: string; ua?: string },
+): () => void {
+  const me = ref(db, `${HJ}/${gameId}/presence/${uid}/${clientId}`);
+  const unsub = onValue(ref(db, ".info/connected"), (snap) => {
+    if (snap.val() !== true) return;
+    void onDisconnect(me)
+      .remove()
+      .then(() =>
+        set(me, {
+          nickname: info.nickname || "?",
+          since: serverTimestamp(),
+          ...(info.ua ? { ua: info.ua.slice(0, 160) } : {}),
+        }),
+      )
+      .catch(() => {
+        /* logged by the caller via connection state */
+      });
+  });
+  return () => {
+    unsub();
+    void onDisconnect(me).cancel().catch(() => {});
+    void remove(me).catch(() => {});
+  };
+}
+
+// uids with at least one connected page load.
+export function subscribePresence(gameId: string, cb: (online: Set<string>) => void): () => void {
+  return onValue(ref(db, `${HJ}/${gameId}/presence`), (snap) => {
+    const val = (snap.val() ?? {}) as Record<string, Record<string, PresenceEntry> | null>;
+    const out = new Set<string>();
+    for (const [uid, clients] of Object.entries(val)) {
+      if (clients && Object.keys(clients).length > 0) out.add(uid);
+    }
+    cb(out);
+  });
+}
+
+// Keep /players (the seat-claim helper) in step after a mid-game seat change.
+export async function setPlayerEntry(gameId: string, seat: Seat, uid: string, nickname: string): Promise<void> {
+  await set(ref(db, `${HJ}/${gameId}/players/${seat}`), { uid, nickname, lastSeen: Date.now() });
+}
+
+// ---- debug log mirror ----
+//   /hilojack/{gameId}/logs/{clientId}/info     who this client is
+//   /hilojack/{gameId}/logs/{clientId}/e/{n}    entries, keyed by sequence number
+export async function writeLogInfo(
+  gameId: string,
+  clientId: string,
+  info: Record<string, string | number | boolean>,
+): Promise<void> {
+  await update(ref(db, `${HJ}/${gameId}/logs/${clientId}/info`), info);
+}
+
+export async function writeLogEntries(
+  gameId: string,
+  clientId: string,
+  entries: ClientLogEntry[],
+): Promise<void> {
+  if (!entries.length) return;
+  const patch: Record<string, unknown> = {};
+  for (const e of entries) {
+    const { room: _room, client: _client, ...rest } = e; // implied by the path
+    patch[`e/${String(e.n).padStart(6, "0")}`] = rest;
+  }
+  await update(ref(db, `${HJ}/${gameId}/logs/${clientId}`), patch);
 }
