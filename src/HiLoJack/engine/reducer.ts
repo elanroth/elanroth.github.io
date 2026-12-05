@@ -1,5 +1,5 @@
 import {
-  Action, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
+  Action, BOT_LEVELS, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
   cardEq, nextSeatCW, teamOf,
 } from "./types";
 import { newDeck, shuffle } from "./deck";
@@ -38,6 +38,8 @@ export function reducer(state: GameState, action: Action): GameState {
     case "SET_OPTIONS": {
       const next: GameState = { ...state };
       if (action.targetScore !== undefined) next.targetScore = action.targetScore;
+      // Bot strength can change at any time; it takes effect on the next bot move.
+      if (action.botLevel !== undefined && BOT_LEVELS.includes(action.botLevel)) next.botLevel = action.botLevel;
       return next;
     }
 

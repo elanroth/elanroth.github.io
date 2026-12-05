@@ -84,6 +84,7 @@
             "strum:audit": "tsx scripts/audit-strum-coverage.ts",
             "hilojack:dev": "bash scripts/hilojack-dev.sh",
             "hilojack:log": "node scripts/hilojack-log.mjs",
-            "hilojack:e2e": "node scripts/hilojack-multiclient.mjs"
+            "hilojack:e2e": "node scripts/hilojack-multiclient.mjs",
+            "hilojack:botlab": "vite-node scripts/hilojack-botlab.ts --"
       }
 }

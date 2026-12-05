@@ -3,8 +3,9 @@ import { Lobby, inviteLink } from "./Lobby";
 import { useGame } from "./controller/useGame";
 import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
 import { SettingsButton, useSkin } from "./view/SkinPicker";
-import type { Action, Seat } from "./engine/types";
-import { SEATS } from "./engine/types";
+import type { Action, BotLevel, Seat } from "./engine/types";
+import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
+import { BotLevelPicker } from "./view/BotLevelPicker";
 import { isBotUid } from "./controller/guard";
 import { botUid } from "./bot/heuristics";
 import { botStandIn, OFFLINE_GRACE_MS } from "./bot/useBotDriver";
@@ -269,6 +270,8 @@ function OnlineApp() {
               isDriver={game.isDriver}
               version={game.version}
               onLeave={leaveRoom}
+              botLevel={botSeats.size > 0 ? state.botLevel ?? DEFAULT_BOT_LEVEL : null}
+              onBotLevel={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level }, { source: "user" })}
             />
           }
         />
@@ -299,12 +302,16 @@ function OnlinePanel({
   isDriver,
   version,
   onLeave,
+  botLevel,
+  onBotLevel,
 }: {
   gameId: string;
   conn: string;
   isDriver: boolean;
   version: number;
   onLeave: () => void;
+  botLevel: BotLevel | null; // null: no bots at the table
+  onBotLevel: (level: BotLevel) => void;
 }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -330,6 +337,7 @@ function OnlinePanel({
           Leave game
         </button>
       </div>
+      {botLevel && <BotLevelPicker value={botLevel} onChange={onBotLevel} />}
     </div>
   );
 }
