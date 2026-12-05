@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { Seat } from "./engine/types";
-import { SEATS } from "./engine/types";
+import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
+import { BotLevelPicker } from "./view/BotLevelPicker";
 import { createGame, getMeta } from "./controller/rtdb";
 import { storeNickname } from "./controller/identity";
 import type { UseGameResult } from "./controller/useGame";
@@ -298,6 +299,12 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
               Play to {game.meta?.targetScore ?? 21}
             </span>
           </div>
+          <BotLevelPicker
+            variant="lobby"
+            value={game.state.botLevel ?? DEFAULT_BOT_LEVEL}
+            disabled={busy}
+            onChange={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level })}
+          />
           {note && (
             <div className="text-xs break-all" style={{ color: "var(--label)" }}>
               {note}

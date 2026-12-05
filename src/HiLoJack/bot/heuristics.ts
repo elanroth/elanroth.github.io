@@ -1,10 +1,19 @@
-import type { Action, Bid, Card, GameState, PlayedCard, Seat, Suit } from "../engine/types";
-import { partnerOf, teamOf } from "../engine/types";
+import type { Action, Bid, BotLevel, Card, GameState, PlayedCard, Seat, Suit } from "../engine/types";
+import { DEFAULT_BOT_LEVEL, partnerOf, teamOf } from "../engine/types";
 import { legalPlays, rankValue } from "../engine/rules";
+import { idToCard, makeRng, seatIndex } from "./sim";
+import { observe, observeBidding } from "./observe";
+import { type Why, mediumBid, mediumCard } from "./medium";
+import { hardBid, hardCard } from "./hard";
 
-// Intentionally simple "v0" bots — see EXECPLAN §11 "deferred" for the future
-// rewrite. The aim here is "good enough that the game flows and is not
-// embarrassingly bad against a friend." It is NOT competitive.
+// Three strengths (state.botLevel; see EXECPLAN §8, entry of 2026-12-05):
+//   easy   — the original "v0" rules in this file: no memory, no point sense.
+//   medium — medium.ts: counts cards and weighs every legal card by what the
+//            trick is worth and how likely our side is to take it.
+//   hard   — hard.ts: imagines the hidden hands many times and plays each
+//            option forward before choosing.
+// pickBid / pickCard / pickAction below are the EASY bot and are kept as they
+// were; nextBotAction is what the drivers call and it honours the level.
 
 function suitStrength(hand: Card[], suit: Suit): number {
   const inSuit = hand.filter((c) => c.suit === suit);
@@ -230,18 +239,68 @@ export function pickActionWithReason(
   }
 }
 
-// Helper used by the React driver: of the set of bot seats, find the first one
+// The Hard bot's imagined deals come from a random generator seeded by the
+// position, so the same position always gets the same answer (replays, tests
+// and "Replay hand" stay reproducible) while different positions differ.
+function decisionSeed(state: GameState, seat: Seat): number {
+  let h = (state.randomSeed ^ 0x9e3779b9) >>> 0;
+  const mix = (n: number) => {
+    h = Math.imul(h ^ n, 0x85ebca6b) >>> 0;
+    h ^= h >>> 13;
+  };
+  mix(state.handsPlayed + 1);
+  mix(seatIndex(seat) + 11);
+  if (state.phase.kind === "bidding") mix(Object.keys(state.phase.bids).length + 101);
+  if (state.phase.kind === "playing") mix(state.phase.handLog.length * 4 + state.phase.trick.cards.length + 1001);
+  return h >>> 0;
+}
+
+// What a bot at `level` does at `seat` right now (null: not its turn).
+// Medium and Hard see only their own cards and the public record of the hand
+// (observe.ts) — never state.hands of another seat.
+export function pickActionAtLevel(
+  state: GameState,
+  seat: Seat,
+  level: BotLevel,
+): { action: Action; reason: string } | null {
+  const base = pickActionWithReason(state, seat);
+  if (level === "easy" || !base) return base;
+  if (base.action.type !== "BID" && base.action.type !== "PLAY_CARD") return base;
+  const why: Why = { reason: "" };
+  if (state.phase.kind === "bidding") {
+    const view = observeBidding(state, seat);
+    const b =
+      level === "hard"
+        ? hardBid(view, makeRng(decisionSeed(state, seat)), why)
+        : mediumBid(view.hand, 0, view.high, view.forced, view.last, why);
+    return { action: { type: "BID", seat, bid: b === 0 ? "pass" : (b as Bid) }, reason: why.reason };
+  }
+  if (state.phase.kind === "playing") {
+    const obs = observe(state, seat);
+    const me = seatIndex(seat);
+    const id =
+      level === "hard"
+        ? hardCard(obs, me, makeRng(decisionSeed(state, seat)), why)
+        : mediumCard(obs, me, why);
+    return { action: { type: "PLAY_CARD", seat, card: idToCard(id) }, reason: why.reason };
+  }
+  return base;
+}
+
+// Helper used by the drivers: of the set of bot seats, find the first one
 // that has a useful action right now. We collapse RESOLVE_TRICK / SCORE_HAND
-// (which any seat can do) to the first bot in the set.
+// (which any seat can do) to the first bot in the set. `level` defaults to the
+// table's setting.
 export function nextBotAction(
   state: GameState,
   botSeats: ReadonlySet<Seat>,
+  level: BotLevel = state.botLevel ?? DEFAULT_BOT_LEVEL,
 ): { seat: Seat; action: Action; reason: string } | null {
   if (botSeats.size === 0) return null;
   // Try each bot — for whose-turn actions, only the right seat returns non-null;
   // for global actions (RESOLVE_TRICK / SCORE_HAND), any bot will return them.
   for (const seat of botSeats) {
-    const r = pickActionWithReason(state, seat);
+    const r = pickActionAtLevel(state, seat, level);
     if (r) return { seat, action: r.action, reason: r.reason };
   }
   return null;

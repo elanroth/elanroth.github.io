@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Action, GameState, Seat } from "../engine/types";
+import type { Action, BotLevel, GameState, Seat } from "../engine/types";
+import { DEFAULT_BOT_LEVEL } from "../engine/types";
+import { loadBotLevelPref, saveBotLevelPref } from "../view/BotLevelPicker";
 import { reducer } from "../engine/reducer";
 import { GameLogger } from "../log/logger";
 import { handNo, trickNo } from "../log/describe";
@@ -64,6 +66,8 @@ export type PracticeGame = {
   autoFinish: boolean;
   setAutoFinish: (on: boolean) => void;
   continueGame: () => void; // Next trick / Next hand (also Space/Enter)
+  botLevel: BotLevel;
+  setBotLevel: (level: BotLevel) => void; // takes effect on the bots' next move
 };
 
 declare global {
@@ -135,6 +139,7 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
     if (init.fresh) {
       logger.clear();
       announce(init.seed);
+      applyPreferredLevel();
       persist();
     } else {
       const h = handNo(stateRef.current);
@@ -157,6 +162,25 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   );
 
   const dispatch = useCallback((a: Action) => dispatchWith(a), [dispatchWith]);
+
+  // Bot strength lives in the game state (SET_OPTIONS), so it is saved and
+  // replayed with the game; the last choice is also remembered for new games.
+  const applyPreferredLevel = useCallback(() => {
+    const want = loadBotLevelPref();
+    if (want && want !== (stateRef.current.botLevel ?? DEFAULT_BOT_LEVEL)) {
+      dispatchWith({ type: "SET_OPTIONS", botLevel: want });
+    }
+  }, [dispatchWith]);
+
+  const setBotLevel = useCallback(
+    (level: BotLevel) => {
+      saveBotLevelPref(level);
+      if (level !== (stateRef.current.botLevel ?? DEFAULT_BOT_LEVEL)) {
+        dispatchWith({ type: "SET_OPTIONS", botLevel: level });
+      }
+    },
+    [dispatchWith],
+  );
 
   // The driver: bots act, tricks resolve, hands score and redeal on timers.
   useEffect(() => {
@@ -202,8 +226,9 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
       announce(ns);
       setUrlSeed(ns);
       commit(setupPractice(ns));
+      applyPreferredLevel();
     },
-    [announce, commit, logger],
+    [announce, commit, logger, applyPreferredLevel],
   );
 
   const rewindHand = useCallback(
@@ -227,8 +252,15 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
       } else {
         logger.info(`REPLAY hand ${h}: same cards from the deal`, h);
       }
+      // A level change made during this hand would be cut off with it: keep it.
+      const level = stateRef.current.botLevel;
+      let pre = base.reduce(applyEvent, setupPractice(seedRef.current));
+      if (level && level !== pre.botLevel) {
+        const ev: PracticeEvent = { action: { type: "SET_OPTIONS", botLevel: level } };
+        base.push(ev);
+        pre = applyEvent(pre, ev);
+      }
       eventsRef.current = base;
-      const pre = base.reduce(applyEvent, setupPractice(seedRef.current));
       stateRef.current = pre;
       dispatchWith({ type: "START_HAND" });
     },
@@ -257,15 +289,17 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
       replayHand,
       continueGame,
       setAutoFinish,
+      setBotLevel,
     };
     window.__hlj = api;
     return () => {
       if (window.__hlj === api) delete window.__hlj;
     };
-  }, [dispatch, logger, newGame, redeal, replayHand, continueGame, setAutoFinish]);
+  }, [dispatch, logger, newGame, redeal, replayHand, continueGame, setAutoFinish, setBotLevel]);
 
   return {
     state, seed, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
     autoFinish, setAutoFinish, continueGame,
+    botLevel: state.botLevel ?? DEFAULT_BOT_LEVEL, setBotLevel,
   };
 }

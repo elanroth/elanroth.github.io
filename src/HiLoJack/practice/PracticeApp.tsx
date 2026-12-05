@@ -6,6 +6,7 @@ import { useViewport } from "../view/shared/useViewport";
 import { usePracticeGame } from "./usePracticeGame";
 import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
+import { BOT_LEVEL_LABEL, BotLevelPicker } from "../view/BotLevelPicker";
 
 function seedFromUrl(): number | null {
   if (typeof window === "undefined") return null;
@@ -84,8 +85,9 @@ export function PracticeApp() {
         panel={
           <>
         <div className="text-[10px] uppercase tracking-widest opacity-70">
-          Practice · vs 3 bots
+          Practice · vs 3 {BOT_LEVEL_LABEL[game.botLevel].toLowerCase()} bots
         </div>
+        <BotLevelPicker value={game.botLevel} onChange={game.setBotLevel} large={compact} />
         <div className={`font-mono ${small}`}>
           seed <span className="text-amber-300">{game.seed}</span> · hand{" "}
           {game.state.handsPlayed + (game.state.phase.kind === "gameOver" ? 0 : 1)}

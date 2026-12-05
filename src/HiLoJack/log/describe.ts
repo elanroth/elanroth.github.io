@@ -402,6 +402,9 @@ export function describeTransition(
       return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${action.nickname} takes over ${before}'s seat` }];
     }
     case "SET_OPTIONS":
+      if (action.botLevel !== undefined && action.targetScore === undefined) {
+        return [{ kind: "info", hand: H, trick: 0, seat: null, text: `bots now play at ${next.botLevel ?? action.botLevel} level` }];
+      }
       return [
         { kind: "info", hand: H, trick: 0, seat: null, text: `options: target ${next.targetScore}` },
       ];
