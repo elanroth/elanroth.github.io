@@ -46,7 +46,7 @@ export function SettingsButton() {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         data-testid="hlj-settings-button"
-        className="px-2 py-1 rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm"
+        className="px-2 py-1 max-sm:px-3 max-sm:py-2 max-sm:text-xs rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm"
         title="Settings"
       >
         ⚙ Settings

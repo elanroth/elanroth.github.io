@@ -70,7 +70,9 @@ function solve(s: Sim, team: number, alpha: number, beta: number): number {
   const moves = movesOf(s, seat);
   const maximizing = (seat & 1) === team;
   let best = maximizing ? -Infinity : Infinity;
-  // High cards first: they decide tricks, so cut-offs come sooner.
+  // Backwards through movesOf (suit by suit, low to high): high cards of each
+  // suit come first, suits in reverse index order. Not a true "highest first"
+  // ordering; sorting by trick strength might prune sooner.
   for (let i = moves.length - 1; i >= 0; i--) {
     const c = cloneSim(s);
     play(c, seat, moves[i]);

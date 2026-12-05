@@ -91,7 +91,8 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
 
   const handleJoin = () =>
     run("join", async () => {
-      const code = joinCode.trim().toUpperCase();
+      // Accept the invite link itself too (people paste what they were sent).
+      const code = (joinCode.match(/[?&]room=([A-Z0-9]+)/i)?.[1] ?? joinCode).trim().toUpperCase();
       if (!nick.trim()) return "Pick a nickname first";
       if (!code) return "Enter the room code";
       const m = await getMeta(code);
@@ -173,8 +174,11 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
   const shell = (body: React.ReactNode) => (
     <div className="hlj-forge fixed inset-0 overflow-y-auto" data-theme={theme} data-testid="hlj-lobby">
       <style>{FORGE_CSS}</style>
-      {/* pt-12 keeps the card clear of the Settings button in the top-left corner */}
-      <div className="min-h-full flex items-center justify-center px-3 pb-6 pt-12 sm:p-12">
+      {/* Touch-sized buttons on phones (the table does the same via .hlj-compact). */}
+      <style>{`@media (max-width: 639px) { .hlj-forge[data-testid="hlj-lobby"] .hlj-btn { padding: 11px 15px; font-size: 12px; } }`}</style>
+      {/* pt-12 keeps the card clear of the Settings button in the top-left corner,
+          pb-16 the last line clear of the Log button in the bottom-right one */}
+      <div className="min-h-full flex items-center justify-center px-3 pb-16 pt-12 sm:p-12">
         <div className="w-full max-w-lg flex flex-col gap-4">{body}</div>
       </div>
     </div>
@@ -238,9 +242,12 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
                 <input
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !busy) handleJoin();
+                  }}
                   placeholder="CODE"
                   style={{ ...input, padding: "4px 10px", textTransform: "uppercase", fontFamily: "var(--mono)" }}
-                  maxLength={6}
+                  maxLength={300}
                   data-testid="hlj-join-code"
                   autoCapitalize="characters"
                 />
@@ -277,7 +284,9 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
   }
 
   // ---------- Stage 2: in a room, not at the table ----------
-  const inProgress = !inLobbyPhase;
+  // A finished game has nothing to take over: say so instead.
+  const finished = game.state.phase.kind === "gameOver";
+  const inProgress = !inLobbyPhase && !finished;
   return shell(
     <>
       <div className="hlj-panel">
@@ -321,6 +330,11 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
               This game has started. Take over a bot's seat to play.
             </p>
           )}
+          {finished && (
+            <p className="text-sm" style={{ margin: 0 }} data-testid="hlj-lobby-finished">
+              This game is over. Leave the room to start a new one.
+            </p>
+          )}
         </div>
       </div>
 
@@ -344,9 +358,11 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
                   {occ ? occ.nickname : <i style={{ color: "var(--muted)" }}>open</i>}
                   {mine && " (you)"}
                 </div>
-                <div className="text-xs" style={{ color: "var(--muted)" }}>
-                  {bot ? "bot" : human ? (isOnline ? "● online" : `○ offline${offlineFor > 5000 ? ` ${Math.round(offlineFor / 1000)}s` : ""}`) : "empty"}
-                </div>
+                {occ && (
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>
+                    {bot ? "bot" : isOnline ? "● online" : `○ offline${offlineFor > 5000 ? ` ${Math.round(offlineFor / 1000)}s` : ""}`}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {!occ && inLobbyPhase && !localSeat && (
                     <button className="hlj-btn hlj-btn--solid" onClick={() => takeSeat(seat)} disabled={busy} data-testid={`hlj-take-${seat}`}>
