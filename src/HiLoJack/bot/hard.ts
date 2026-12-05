@@ -1,0 +1,298 @@
+// HARD bot: looks ahead.
+//
+// It can't see the other hands, so it imagines them: it deals the unseen cards
+// at random many times (respecting what each player has shown), plays every
+// one of its options forward in each imagined deal, and picks the option that
+// does best on average. Early in a hand the play-forward uses the Medium bot
+// for all four seats; for the last three tricks it searches every line of play
+// exactly. Bids are chosen the same way, by playing out the auction and the
+// hand for each possible bid.
+//
+// (This is "determinized Monte Carlo" search, the standard approach for
+// trick-taking games with hidden cards.)
+
+import {
+  type Sim, cardText, cloneSim, handOver, legalMasks, loBit, newSim, play, result, shuffleInPlace, suitGlyph, turnOf,
+} from "./sim";
+import { type BidView, sampleWorld, unseenCards } from "./observe";
+import { type Why, bestTrump, bidLevel, estimateSuit, mediumBid, mediumCard } from "./medium";
+
+export type HardOpts = {
+  worlds: number; // imagined deals per card decision
+  bidWorlds: number; // imagined deals per bid
+  exactAt: number; // search exactly once this few cards remain in all hands
+  // A higher call must look this much better than a lower one. Picking the
+  // best of several noisy averages flatters the winner, so some caution pays.
+  bidMargin: number;
+};
+export const HARD_DEFAULTS: HardOpts = { worlds: 80, bidWorlds: 96, exactAt: 13, bidMargin: 0.03 };
+
+// Winning the game outright is worth more than the points that got you there.
+const WIN = 6;
+
+function utility(s: Sim, team: number): number {
+  const r = result(s);
+  const o = team ^ 1;
+  return (
+    r.deltas[team] - r.deltas[o] +
+    (r.winner === team ? WIN : r.winner === o ? -WIN : 0) +
+    0.002 * (s.pips[team] - s.pips[o])
+  );
+}
+
+function rollout(s: Sim): void {
+  while (!handOver(s)) {
+    const seat = turnOf(s);
+    play(s, seat, mediumCard(s, seat));
+  }
+}
+
+function movesOf(s: Sim, seat: number): number[] {
+  const m = new Int32Array(4);
+  legalMasks(s, seat, m);
+  const out: number[] = [];
+  for (let x = 0; x < 4; x++) {
+    let mask = m[x];
+    while (mask) {
+      const r = loBit(mask);
+      mask &= mask - 1;
+      out.push(x * 13 + r);
+    }
+  }
+  return out;
+}
+
+// Exact search of an imagined deal (everyone's cards known): my side picks its
+// best card, the other side picks theirs, to the end of the hand.
+function solve(s: Sim, team: number, alpha: number, beta: number): number {
+  if (handOver(s)) return utility(s, team);
+  const seat = turnOf(s);
+  const moves = movesOf(s, seat);
+  const maximizing = (seat & 1) === team;
+  let best = maximizing ? -Infinity : Infinity;
+  // Backwards through movesOf (suit by suit, low to high): high cards of each
+  // suit come first, suits in reverse index order. Not a true "highest first"
+  // ordering; sorting by trick strength might prune sooner.
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const c = cloneSim(s);
+    play(c, seat, moves[i]);
+    const v = solve(c, team, alpha, beta);
+    if (maximizing) {
+      if (v > best) best = v;
+      if (best > alpha) alpha = best;
+    } else {
+      if (v < best) best = v;
+      if (best < beta) beta = best;
+    }
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+
+export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, opts: HardOpts = HARD_DEFAULTS): number {
+  const moves = movesOf(obs, me);
+  if (moves.length === 1) {
+    if (why) why.reason = `${cardText(moves[0])}, the only legal card`;
+    return moves[0];
+  }
+  const team = me & 1;
+  const prior = mediumCard(obs, me);
+  const left = obs.left[0] + obs.left[1] + obs.left[2] + obs.left[3];
+  const exact = left <= opts.exactAt;
+  const pool = unseenCards(obs, me);
+  const sums = new Float64Array(moves.length);
+
+  for (let w = 0; w < opts.worlds; w++) {
+    const world = sampleWorld(obs, me, rand, pool);
+    for (let i = 0; i < moves.length; i++) {
+      const s = cloneSim(world);
+      play(s, me, moves[i]);
+      if (exact) {
+        sums[i] += solve(s, team, -Infinity, Infinity);
+      } else {
+        rollout(s);
+        sums[i] += utility(s, team);
+      }
+    }
+  }
+
+  let bi = 0;
+  let bv = -Infinity;
+  let second = -Infinity;
+  for (let i = 0; i < moves.length; i++) {
+    // A small nudge towards the rule-of-thumb card settles near-ties sensibly.
+    const v = sums[i] / opts.worlds + (moves[i] === prior ? 0.03 : 0);
+    if (v > bv) {
+      second = bv;
+      bv = v;
+      bi = i;
+    } else if (v > second) {
+      second = v;
+    }
+  }
+  if (why) {
+    const how = exact ? "searched every line" : "played ahead";
+    const margin = second > -Infinity ? `, ${(bv - second).toFixed(2)} better than the next card` : "";
+    const trump = obs.trump < 0 ? ` (makes ${suitGlyph((moves[bi] / 13) | 0)} trump)` : "";
+    why.reason = `${how} in ${opts.worlds} possible deals: ${cardText(moves[bi])}${trump}${margin}`;
+  }
+  return moves[bi];
+}
+
+// ---------------------------------------------------------------------------
+// Bidding by simulation
+// ---------------------------------------------------------------------------
+
+function wouldBid(hands: Int32Array, base: number): number {
+  return Math.min(4, bidLevel(bestTrump(hands, base).est));
+}
+
+// Play a whole hand with `pitcher` leading; everyone uses the Medium rules.
+function playHand(world: Sim, pitcher: number, forceSuit: number): Sim {
+  const s = cloneSim(world);
+  s.pitcher = pitcher;
+  s.leader = pitcher;
+  play(s, pitcher, mediumCard(s, pitcher, undefined, forceSuit));
+  rollout(s);
+  return s;
+}
+
+export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpts = HARD_DEFAULTS): number {
+  const { me, dealer } = v;
+  const team = me & 1;
+  const order = [(dealer + 1) & 3, (dealer + 2) & 3, (dealer + 3) & 3, dealer];
+  const pos = order.indexOf(me);
+  const prior = order.slice(0, pos);
+  const later = order.slice(pos + 1);
+
+  const options: number[] = [];
+  if (!v.forced) options.push(0);
+  for (let b = Math.max(2, v.high + 1); b <= 5; b++) options.push(b);
+  if (options.length === 1) {
+    if (why) why.reason = options[0] === 0 ? "no legal bid left" : "dealer is stuck, forced bid";
+    return options[0];
+  }
+
+  // My two most promising trump suits.
+  const suits = [0, 1, 2, 3]
+    .filter((x) => v.hand[x] !== 0)
+    .sort((a, b) => estimateSuit(v.hand, 0, b) - estimateSuit(v.hand, 0, a));
+  const topEst = estimateSuit(v.hand, 0, suits[0]);
+  const trumps = suits.filter((x, i) => i < 2 && estimateSuit(v.hand, 0, x) > topEst - 1.0);
+
+  // A hopeless hand passes without thinking, unless the other side is close
+  // enough to go out that blocking them might matter.
+  const oppCanGoOut = v.score[team ^ 1] + 4 >= v.target;
+  if (!v.forced && topEst < 1.25 && !oppCanGoOut) {
+    if (why) why.reason = `nothing worth bidding (best suit worth ${topEst.toFixed(1)})`;
+    return 0;
+  }
+
+  const pool: number[] = [];
+  for (let x = 0; x < 4; x++) for (let r = 0; r < 13; r++) if (!((v.hand[x] >> r) & 1)) pool.push(x * 13 + r);
+
+  // What the bid stood at before each earlier bidder spoke.
+  const highBefore: number[] = [];
+  {
+    let h = 1;
+    for (const j of prior) {
+      highBefore.push(h);
+      if (v.bids[j] > h) h = v.bids[j];
+    }
+  }
+
+  const sums = options.map(() => new Float64Array(trumps.length));
+  const N = opts.bidWorlds;
+  const tmp = new Int32Array(16);
+
+  for (let w = 0; w < N; w++) {
+    const world = newSim(me, 2, v.score, v.target);
+    for (let x = 0; x < 4; x++) world.hands[me * 4 + x] = v.hand[x];
+    const avail = pool.slice();
+    // Earlier bidders: keep drawing until the hand fits what they actually bid.
+    prior.forEach((j, k) => {
+      const actual = v.bids[j];
+      for (let attempt = 0; attempt < 30; attempt++) {
+        shuffleInPlace(avail, rand);
+        tmp[j * 4] = tmp[j * 4 + 1] = tmp[j * 4 + 2] = tmp[j * 4 + 3] = 0;
+        for (let i = 0; i < 6; i++) tmp[j * 4 + ((avail[i] / 13) | 0)] |= 1 << avail[i] % 13;
+        const lvl = wouldBid(tmp, j * 4);
+        if (actual === 0 ? lvl <= highBefore[k] : lvl >= actual) break;
+      }
+      for (let x = 0; x < 4; x++) world.hands[j * 4 + x] = tmp[j * 4 + x];
+      avail.splice(0, 6);
+    });
+    shuffleInPlace(avail, rand);
+    let at = 0;
+    for (const j of later) {
+      for (let i = 0; i < 6; i++, at++) world.hands[j * 4 + ((avail[at] / 13) | 0)] |= 1 << avail[at] % 13;
+    }
+
+    // Hands played out lazily: me pitching in each candidate trump, or one of
+    // the others pitching.
+    const mine: (Sim | null)[] = trumps.map(() => null);
+    const theirs: (Sim | null)[] = [null, null, null, null];
+
+    options.forEach((b, oi) => {
+      // Run the rest of the auction after my call.
+      let high = v.high;
+      let hSeat = v.highSeat;
+      if (b > 0) {
+        high = b;
+        hSeat = me;
+      }
+      for (const j of later) {
+        const forced = j === dealer && high === 1;
+        const bj = mediumBid(world.hands, j * 4, high, forced, j === dealer);
+        if (bj > 0) {
+          high = bj;
+          hSeat = j;
+        }
+      }
+      if (hSeat === me) {
+        for (let ti = 0; ti < trumps.length; ti++) {
+          const s = mine[ti] ?? (mine[ti] = playHand(world, me, trumps[ti]));
+          s.bid = high;
+          sums[oi][ti] += utility(s, team);
+        }
+      } else {
+        const s = theirs[hSeat] ?? (theirs[hSeat] = playHand(world, hSeat, -1));
+        s.bid = high;
+        const u = utility(s, team);
+        for (let ti = 0; ti < trumps.length; ti++) sums[oi][ti] += u;
+      }
+    });
+  }
+
+  // Best value per option (over my trump choices); prefer the lower call when close.
+  let best = 0;
+  let bestV = -Infinity;
+  let bestSuit = trumps[0];
+  const vals: number[] = [];
+  options.forEach((b, oi) => {
+    let val = -Infinity;
+    let suit = trumps[0];
+    for (let ti = 0; ti < trumps.length; ti++) {
+      const x = sums[oi][ti] / N;
+      if (x > val) {
+        val = x;
+        suit = trumps[ti];
+      }
+    }
+    vals.push(val);
+    if (val > bestV + opts.bidMargin) {
+      bestV = val;
+      best = oi;
+      bestSuit = suit;
+    }
+  });
+  if (why) {
+    const fmt = (x: number) => (x >= 0 ? "+" : "") + x.toFixed(2);
+    const list = options.map((b, i) => `${b === 0 ? "pass" : b} ${fmt(vals[i])}`).join(", ");
+    why.reason =
+      options[best] === 0
+        ? `played ${N} possible deals: ${list}`
+        : `played ${N} possible deals with ${suitGlyph(bestSuit)} trump: ${list}`;
+  }
+  return options[best];
+}

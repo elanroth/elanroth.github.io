@@ -45,11 +45,15 @@ export function useBotDriver(
           void g.dispatch({ type: "RESOLVE_TRICK" }, { source: "driver", reason: "trick complete" });
         }
       }, TRICK_RESOLVE_DELAY_MS);
-      return;
+      return () => {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      };
     }
 
     if (botSeats.size === 0) return;
-    const next = nextBotAction(state, botSeats);
+    // Only "is it a bot's turn?" here: Easy answers that as Hard would (null
+    // exactly when Hard's is), without running Hard's search a second time.
+    const next = nextBotAction(state, botSeats, "easy");
     if (!next || next.action.type === "RESOLVE_TRICK") return;
     timeoutRef.current = setTimeout(() => {
       const g = gameRef.current;

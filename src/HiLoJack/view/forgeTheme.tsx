@@ -59,7 +59,7 @@ export function ForgeThemeToggle({ large = false }: { large?: boolean } = {}) {
   const [theme, setTheme] = useForgeTheme();
   return (
     <div
-      className={`flex items-center rounded overflow-hidden border border-white/20`}
+      className="flex items-center self-start rounded overflow-hidden border border-white/20"
       role="radiogroup"
       aria-label="Purple tone"
       data-testid="hlj-forge-theme"

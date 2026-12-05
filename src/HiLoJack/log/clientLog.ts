@@ -73,6 +73,38 @@ export function sanitize(v: unknown): unknown {
   }
 }
 
+const PERSIST_PREFIX = "hilojack_debuglog_";
+// Rooms whose debug log copy is kept in localStorage (the current one included).
+export const PERSIST_ROOMS = 5;
+
+// Each room's copy is ~50–100 KB and nothing ever removed them, so after a few
+// dozen online games localStorage (~5 MB, shared with the whole site) filled
+// up and every later save failed silently — the practice game included. Keep
+// only the `keep` rooms whose last entry is newest; `current` always stays.
+export function pruneStoredRoomLogs(
+  store: Pick<Storage, "length" | "key" | "getItem" | "removeItem">,
+  current: string,
+  keep: number = PERSIST_ROOMS,
+): string[] {
+  const rooms: { key: string; last: number }[] = [];
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
+    if (!k || !k.startsWith(PERSIST_PREFIX) || k === current) continue;
+    let last = 0;
+    try {
+      const arr = JSON.parse(store.getItem(k) ?? "[]") as { ts?: number }[];
+      last = Number(arr[arr.length - 1]?.ts) || 0;
+    } catch {
+      /* unreadable: oldest */
+    }
+    rooms.push({ key: k, last });
+  }
+  rooms.sort((a, b) => b.last - a.last);
+  const drop = rooms.slice(Math.max(0, keep - 1)).map((r) => r.key);
+  for (const k of drop) store.removeItem(k);
+  return drop;
+}
+
 function pad(n: number, w = 2): string {
   return String(n).padStart(w, "0");
 }
@@ -120,8 +152,13 @@ export class ClientLog {
     this.now = opts.now ?? (() => Date.now());
     this.consoleMirror = opts.consoleMirror ?? false;
     const canPersist = (opts.persist ?? true) && typeof localStorage !== "undefined";
-    this.persistKey = canPersist ? `hilojack_debuglog_${opts.room}` : null;
+    this.persistKey = canPersist ? `${PERSIST_PREFIX}${opts.room}` : null;
     if (this.persistKey) {
+      try {
+        pruneStoredRoomLogs(localStorage, this.persistKey);
+      } catch {
+        /* ignore */
+      }
       try {
         const raw = localStorage.getItem(this.persistKey);
         this.prev = raw ? (JSON.parse(raw) as ClientLogEntry[]) : [];

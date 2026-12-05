@@ -3,8 +3,9 @@ import { Lobby, inviteLink } from "./Lobby";
 import { useGame } from "./controller/useGame";
 import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
 import { SettingsButton, useSkin } from "./view/SkinPicker";
-import type { Action, Seat } from "./engine/types";
-import { SEATS } from "./engine/types";
+import type { Action, BotLevel, Seat } from "./engine/types";
+import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
+import { BotLevelPicker } from "./view/BotLevelPicker";
 import { isBotUid } from "./controller/guard";
 import { botUid } from "./bot/heuristics";
 import { botStandIn, OFFLINE_GRACE_MS } from "./bot/useBotDriver";
@@ -17,6 +18,7 @@ import { PracticeApp } from "./practice/PracticeApp";
 import { GameChrome } from "./view/GameChrome";
 import { RevealFooter, RevealView, useHandReveal } from "./view/reveal/HandReveal";
 import { useForgeTheme } from "./view/forgeTheme";
+import { useViewport } from "./view/shared/useViewport";
 
 type Mode = "practice" | "online" | "dev";
 
@@ -186,12 +188,21 @@ function OnlineApp() {
   const [forgeTheme] = useForgeTheme();
   const reveal = useHandReveal(state, localSeat ?? "S");
 
+  // One timer, so an earlier toast's timeout can't clear a newer toast early.
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+  }, []);
   const act = useCallback(
     (a: Action) => {
       void game.dispatch(a).then((r) => {
-        if (!r.ok && r.reason) {
+        // Two players pressing "Next trick" together is normal: the slower
+        // press is refused as a no-op ("trick has 0/4 cards"). Not worth a toast.
+        const advance = a.type === "RESOLVE_TRICK" || a.type === "SCORE_HAND" || a.type === "START_HAND";
+        if (!r.ok && r.reason && !advance) {
           setToast(r.reason);
-          setTimeout(() => setToast(null), 2500);
+          if (toastTimer.current) clearTimeout(toastTimer.current);
+          toastTimer.current = setTimeout(() => setToast(null), 2500);
         }
       });
     },
@@ -220,7 +231,9 @@ function OnlineApp() {
                 <RevealFooter
                   skin={skin}
                   gameOver={reveal.gameOver}
+                  endsGame={reveal.endsGame}
                   autoFinish={false}
+                  keyHint={false}
                   onClose={reveal.dismiss}
                   onContinue={async () => {
                     const p = game.getState().phase;
@@ -269,6 +282,9 @@ function OnlineApp() {
               isDriver={game.isDriver}
               version={game.version}
               onLeave={leaveRoom}
+              midGame={state.phase.kind !== "gameOver"}
+              botLevel={botSeats.size > 0 ? state.botLevel ?? DEFAULT_BOT_LEVEL : null}
+              onBotLevel={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level }, { source: "user" })}
             />
           }
         />
@@ -299,24 +315,35 @@ function OnlinePanel({
   isDriver,
   version,
   onLeave,
+  midGame,
+  botLevel,
+  onBotLevel,
 }: {
   gameId: string;
   conn: string;
   isDriver: boolean;
   version: number;
   onLeave: () => void;
+  midGame: boolean; // leaving now hands the seat to a bot, so confirm first
+  botLevel: BotLevel | null; // null: no bots at the table
+  onBotLevel: (level: BotLevel) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  // Same sizing as the practice panel: touch-sized inside the phone menu.
+  const { compact } = useViewport();
+  const btn = compact
+    ? "px-3 py-2 rounded-md border border-white/20 bg-white/10 text-white text-sm"
+    : "px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25";
   return (
-    <div className="flex flex-col gap-1.5 text-[11px]" data-testid="hlj-online-panel">
+    <div className={`flex flex-col ${compact ? "gap-3 text-sm" : "gap-1.5 text-[11px]"}`} data-testid="hlj-online-panel">
       <div className="text-[10px] uppercase tracking-widest opacity-70">Online · room {gameId}</div>
       <div className="font-mono opacity-80">
         {conn === "online" ? "● connected" : conn === "offline" ? "○ offline" : "… connecting"} · v{version}
         {isDriver ? " · driving bots" : ""}
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className={`flex flex-wrap ${compact ? "gap-2" : "gap-1"}`}>
         <button
-          className="px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25"
+          className={btn}
           onClick={async () => {
             if (await copyText(inviteLink(gameId))) {
               setCopied(true);
@@ -326,10 +353,17 @@ function OnlinePanel({
         >
           {copied ? "Copied" : "Copy invite link"}
         </button>
-        <button className="px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25" onClick={onLeave}>
+        <button
+          className={btn}
+          onClick={() => {
+            // One stray tap in the menu shouldn't hand your seat away mid-game.
+            if (!midGame || window.confirm("Leave this game? A bot will play your seat until you come back.")) onLeave();
+          }}
+        >
           Leave game
         </button>
       </div>
+      {botLevel && <BotLevelPicker value={botLevel} onChange={onBotLevel} large={compact} />}
     </div>
   );
 }

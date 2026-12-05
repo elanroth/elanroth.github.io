@@ -7,7 +7,7 @@ import { OrderedActionLog, nextActionKey, stateHash } from "./actionLog";
 import { electDriver, guardAction, seatToHandToBot, turnSeat } from "./guard";
 import { nextBotAction } from "../bot/heuristics";
 import { botStandIn } from "../bot/useBotDriver";
-import { ClientLog, formatEntry, sanitize } from "../log/clientLog";
+import { ClientLog, formatEntry, pruneStoredRoomLogs, sanitize } from "../log/clientLog";
 
 const UIDS: Record<Seat, string> = { N: "g-ann", E: "g-ben", S: "bot-S-ROOM", W: "g-cat" };
 
@@ -328,5 +328,36 @@ describe("nextActionKey (causal ordering)", () => {
     expect(k.startsWith("-P2bbb_")).toBe(true);
     expect(k < "-P2bbc").toBe(true); // still before anything later than the seen key
     expect(k).not.toMatch(/[.#$[\]/]/);
+  });
+});
+
+describe("pruneStoredRoomLogs", () => {
+  // A minimal in-memory Storage.
+  function fakeStore(init: Record<string, string>) {
+    const m = new Map(Object.entries(init));
+    return {
+      get length() {
+        return m.size;
+      },
+      key: (i: number) => [...m.keys()][i] ?? null,
+      getItem: (k: string) => m.get(k) ?? null,
+      removeItem: (k: string) => void m.delete(k),
+      keys: () => [...m.keys()].sort(),
+    };
+  }
+  const log = (ts: number) => JSON.stringify([{ ts: ts - 1 }, { ts }]);
+
+  it("keeps the current room plus the most recent others, and leaves other keys alone", () => {
+    const st = fakeStore({
+      hilojack_debuglog_A: log(100),
+      hilojack_debuglog_B: log(500),
+      hilojack_debuglog_C: log(300),
+      hilojack_debuglog_D: "not json",
+      hilojack_debuglog_CUR: log(1),
+      hilojack_practice_v1: "{}",
+    });
+    const dropped = pruneStoredRoomLogs(st, "hilojack_debuglog_CUR", 3);
+    expect(dropped.sort()).toEqual(["hilojack_debuglog_A", "hilojack_debuglog_D"]);
+    expect(st.keys()).toEqual(["hilojack_debuglog_B", "hilojack_debuglog_C", "hilojack_debuglog_CUR", "hilojack_practice_v1"]);
   });
 });

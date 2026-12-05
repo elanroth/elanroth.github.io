@@ -6,9 +6,25 @@ import { useViewport } from "../view/shared/useViewport";
 import { usePracticeGame } from "./usePracticeGame";
 import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
+import { BOT_LEVEL_LABEL, BotLevelPicker } from "../view/BotLevelPicker";
+
+// Opened from a home-screen icon? The icon keeps the URL it was added with,
+// ?seed= included, so honouring that seed would throw away the game in
+// progress every time the app is reopened after a "New game".
+function launchedAsApp(): boolean {
+  try {
+    return (
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
 
 function seedFromUrl(): number | null {
   if (typeof window === "undefined") return null;
+  if (launchedAsApp()) return null; // resume the stored game instead
   const raw = new URLSearchParams(window.location.search).get("seed");
   if (raw === null || raw.trim() === "") return null;
   const n = Number(raw);
@@ -67,6 +83,7 @@ export function PracticeApp() {
               <RevealFooter
                 skin={skin}
                 gameOver={reveal.gameOver}
+                endsGame={reveal.endsGame}
                 autoFinish={game.autoFinish}
                 onContinue={game.continueGame}
                 onClose={reveal.dismiss}
@@ -84,16 +101,19 @@ export function PracticeApp() {
         panel={
           <>
         <div className="text-[10px] uppercase tracking-widest opacity-70">
-          Practice · vs 3 bots
+          Practice · vs 3 {BOT_LEVEL_LABEL[game.botLevel].toLowerCase()} bots
         </div>
+        <BotLevelPicker value={game.botLevel} onChange={game.setBotLevel} large={compact} />
         <div className={`font-mono ${small}`}>
           seed <span className="text-amber-300">{game.seed}</span> · hand{" "}
-          {game.state.handsPlayed + (game.state.phase.kind === "gameOver" ? 0 : 1)}
+          {/* handsPlayed already counts a scored hand: don't say "hand 8" over hand 7's result */}
+          {game.state.handsPlayed +
+            (game.state.phase.kind === "gameOver" || (game.state.phase.kind === "scoring" && game.state.phase.applied) ? 0 : 1)}
         </div>
         <div className={`flex flex-wrap ${compact ? "gap-2" : "gap-1"}`}>
-          <button className={btn} onClick={() => game.newGame()}>New game</button>
-          <button className={btn} onClick={game.redeal} title="Fresh shuffle of this hand">Redeal</button>
-          <button className={btn} onClick={game.replayHand} title="Same cards again from the deal">Replay hand</button>
+          <button className={btn} onClick={() => game.newGame()} data-menu-close>New game</button>
+          <button className={btn} onClick={game.redeal} title="Fresh shuffle of this hand" data-menu-close>Redeal</button>
+          <button className={btn} onClick={game.replayHand} title="Same cards again from the deal" data-menu-close>Replay hand</button>
         </div>
         <label className={`flex items-center gap-1.5 ${small} cursor-pointer select-none`} title="When off, finished tricks and hands wait for Next trick / Next hand (or Space/Enter)">
           <input
