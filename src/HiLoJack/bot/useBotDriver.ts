@@ -60,8 +60,9 @@ export function useBotDriver(
       // Re-check against the latest state: it may have moved on meanwhile.
       const again = nextBotAction(g.getState(), botSeats);
       if (!again || again.action.type === "RESOLVE_TRICK") return;
-      g.debug?.log("bot", `${again.seat} (bot) → ${again.action.type}: ${again.reason}`);
-      void g.dispatch(again.action, { source: "bot", reason: again.reason });
+      // The bot's reason stays out of the debug log: every player can read
+      // that log, and the reason gives away what the bot holds.
+      void g.dispatch(again.action, { source: "bot" });
     }, delayMs);
 
     return () => {

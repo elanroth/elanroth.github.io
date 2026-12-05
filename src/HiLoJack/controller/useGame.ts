@@ -241,8 +241,8 @@ export function useGame(gameId: string | null, localUid: string, nickname = ""):
     setState(base);
     setVersion(0);
     logger.clear();
-    logger.info(`online game ${gameId} — seed ${meta.randomSeed}, target ${meta.targetScore}`);
-    debugRef.current?.log("session", `room meta loaded: seed ${meta.randomSeed}, target ${meta.targetScore}, host ${meta.hostUid}`);
+    logger.info(`online game ${gameId}, target ${meta.targetScore}`);
+    debugRef.current?.log("session", `room meta loaded: target ${meta.targetScore}, host ${meta.hostUid}`);
 
     // Online players have real nicknames; the log uses them, never seat letters.
     const nick = (s: Seat) => liveRef.current.players[s]?.nickname ?? "open seat";
@@ -255,12 +255,18 @@ export function useGame(gameId: string | null, localUid: string, nickname = ""):
       teamFull: (t) => SEATS.filter((s) => teamOf(s) === t).map(nick).join(" & "),
     };
 
+    // Both logs are on screen for every player (and can be copied or shared),
+    // so they hold only what this player may know: their own dealt cards, no
+    // seed, no bot reasons. See DescribeOpts.viewer.
+    const describe = (st: ApplyStep) =>
+      describeTransition(st.prev, st.action, st.next, { namer, viewer: seatOf(st.next, localUid) });
+
     let lastSeat: Seat | null = null;
     const applySteps = (steps: ApplyStep[], rebuilt: boolean) => {
       const d = debugRef.current;
       for (const st of steps) {
         liveRef.current = st.next; // the namer reads nicknames from here
-        const lines = describeTransition(st.prev, st.action, st.next, { namer });
+        const lines = describe(st);
         if (!rebuilt) for (const l of lines) logger.add(l);
         if (d) {
           d.setVersion(st.version);
@@ -297,9 +303,10 @@ export function useGame(gameId: string | null, localUid: string, nickname = ""):
           });
           // Regenerate the readable game log from scratch so it matches the new order.
           logger.clear();
-          logger.info(`online game ${gameId} — seed ${meta.randomSeed}, target ${meta.targetScore}`);
+          logger.info(`online game ${gameId}, target ${meta.targetScore}`);
           for (const st of log.allSteps()) {
-            for (const l of describeTransition(st.prev, st.action, st.next, { namer })) logger.add(l);
+            liveRef.current = st.next; // the namer reads nicknames from here
+            for (const l of describe(st)) logger.add(l);
           }
           applySteps(r.steps, true);
         } else {
