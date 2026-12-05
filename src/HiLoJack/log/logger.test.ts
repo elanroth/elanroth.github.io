@@ -65,6 +65,35 @@ describe("GameLogger", () => {
     expect(last.text).toMatch(/^N leads .* \(sets trump .\)$/);
   });
 
+  it("online, a player's log holds only their own cards: no other hands, no seed, no bot reasons", () => {
+    const s = setupPractice(7);
+    const dealt = reducer(s, { type: "START_HAND" });
+    const others = (["N", "E", "W"] as Seat[]).flatMap((seat) => dealt.hands[seat]);
+    const text = (viewer: Seat | null) =>
+      JSON.stringify(describeTransition(s, { type: "START_HAND" }, dealt, { viewer }));
+
+    const mine = describeTransition(s, { type: "START_HAND" }, dealt, { viewer: "S" });
+    expect(mine).toHaveLength(2); // the deal line and South's own hand
+    expect(mine[1].seat).toBe("S");
+    expect(mine[1].data).toEqual({ cards: dealt.hands.S });
+    // Checked over text and data, since Save exports both.
+    expect(text("S")).not.toContain("seed");
+    for (const card of others) {
+      expect(text("S")).not.toContain(JSON.stringify(card));
+      expect(mine[1].text).not.toContain(`${card.rank}${{ C: "♣", D: "♦", H: "♥", S: "♠" }[card.suit]}`);
+    }
+
+    // Someone watching without a seat sees no hands at all.
+    expect(describeTransition(s, { type: "START_HAND" }, dealt, { viewer: null })).toHaveLength(1);
+
+    const turn = (dealt.phase as { turn: Seat }).turn;
+    const bid = { type: "BID", seat: turn, bid: 2 } as const;
+    const line = describeTransition(dealt, bid, reducer(dealt, bid), { viewer: "S", reason: "A♠ K♠ in hand" });
+    expect(line[0].text).not.toContain("A♠");
+    // Practice (no viewer) still explains the bot's choice.
+    expect(describeTransition(dealt, bid, reducer(dealt, bid), { reason: "A♠ K♠ in hand" })[0].text).toContain("A♠ K♠ in hand");
+  });
+
   it("logs rejected actions with the reason", () => {
     const s = setupPractice(3);
     const dealt = reducer(s, { type: "START_HAND" });
