@@ -348,7 +348,9 @@ function LocalHand({ state, localSeat, dispatch, vp }: { state: GameState; local
   );
 }
 
-function PlayedTrick({ state, localSeat }: { state: GameState; localSeat: Seat }) {
+// A landscape phone's trick area is too short for medium cards: they cover
+// each other (your own card disappears under your partner's).
+function PlayedTrick({ state, localSeat, short }: { state: GameState; localSeat: Seat; short?: boolean }) {
   if (state.phase.kind !== "playing") return null;
   const { cards, winner } = state.phase.trick;
   return (
@@ -361,7 +363,7 @@ function PlayedTrick({ state, localSeat }: { state: GameState; localSeat: Seat }
             style={{ position: "absolute", ...PLAYED_POS[pos], transform: "translate(-50%, -50%)" }}
           >
             <div className="hlj-played" style={{ transform: `rotate(${rotationFor(p.seat, localSeat)}deg)` }}>
-              <CardFace variant="forge" size="md" card={p.card} highlight={winner === p.seat} />
+              <CardFace variant="forge" size={short ? "sm" : "md"} card={p.card} highlight={winner === p.seat} />
             </div>
           </div>
         );
@@ -494,15 +496,19 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         }
       >
         <ScoreBoard state={state} localSeat={localSeat} variant="forge" compact={compact} />
+        {/* Under ~400px the phone top bar (menu, score, trump, last trick) is
+            wider than the screen and "Last trick" covered the trump suit:
+            there the chip drops the word and keeps the (orange) suit. */}
         {trump && (
-          <div className="hlj-trump" title="Trump">
-            Trump <b>{SUIT_GLYPH[trump]}</b>
+          <div className="hlj-trump" title="Trump" aria-label={`Trump ${SUIT_GLYPH[trump]}`}>
+            {compact && vp.w < 400 ? null : "Trump "}
+            <b>{SUIT_GLYPH[trump]}</b>
           </div>
         )}
       </div>
 
       <div className="absolute z-30" style={compact ? { top: 8, right: 10 } : { top: 16, right: 16 }}>
-        <LastTrickButton state={state} localSeat={localSeat} variant="forge" compact={compact} />
+        <LastTrickButton state={state} localSeat={localSeat} variant="forge" compact={compact} short={compact && vp.w < 360} />
       </div>
 
       {devPhaseSwitcher}
@@ -524,16 +530,30 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         <SideHand count={n(seatAt.right)} side="right" compact={compact} />
       </div>
 
-      {/* played cards */}
-      <div className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
+      {/* played cards. While a full trick waits, this layer goes above the hand
+          (z-30): on a short laptop window "Next trick" otherwise sits under the
+          cards and can't be seen or pressed. */}
+      <div
+        className={`absolute inset-0 flex items-center justify-center pointer-events-none ${
+          state.phase.kind === "playing" && state.phase.trick.cards.length === 4 ? "z-[35]" : "z-10"
+        }`}
+      >
         <div className="relative" style={short ? { width: "40%", height: "40%", marginTop: -72 } : compact ? { width: "86%", height: "44%", marginTop: "-12%" } : { width: "56%", height: "52%", marginTop: "-4%" }}>
-          <PlayedTrick state={state} localSeat={localSeat} />
+          <PlayedTrick state={state} localSeat={localSeat} short={short} />
           {state.phase.kind === "playing" && state.phase.trick.cards.length === 4 && (
             <div className="pointer-events-auto" style={
                 short
                   ? { position: "absolute", left: "100%", top: "50%", transform: "translate(16px, -50%)", zIndex: 25, whiteSpace: "nowrap" }
                   : { position: "absolute", left: "50%", top: "calc(68% + 56px)", transform: "translateX(-50%)", zIndex: 25 }
               }>
+              {/* The winning card's ring is hard to pick out on the felt: say it. */}
+              {state.phase.trick.winner && (
+                <div data-testid="hlj-trick-winner" style={{ textAlign: "center", fontFamily: "var(--serif)", fontWeight: 600, fontSize: 14, marginBottom: 6, color: "var(--label)" }}>
+                  {state.phase.trick.winner === localSeat
+                    ? "You take it"
+                    : `${displayName(state, state.phase.trick.winner, localSeat)} takes it`}
+                </div>
+              )}
               <button className="hlj-btn hlj-btn--solid" onClick={() => dispatch({ type: "RESOLVE_TRICK" })} data-testid="hlj-next-trick">
                 Next trick →
               </button>
