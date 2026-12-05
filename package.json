@@ -60,6 +60,7 @@
             "@vitejs/plugin-react-swc": "^3.10.2",
             "autoprefixer": "^10.4.23",
             "gh-pages": "^6.3.0",
+            "playwright-core": "^1.65.2",
             "postcss": "^8.5.6",
             "tailwindcss": "^3.4.19",
             "tsx": "^4.19.2",
@@ -80,6 +81,9 @@
             "strategy-lab:dev": "vite --config vite.strategy-lab.config.js",
             "strategy-lab:build": "vite build --config vite.strategy-lab.config.js",
             "strategy-lab:preview": "vite preview --config vite.strategy-lab.config.js",
-            "strum:audit": "tsx scripts/audit-strum-coverage.ts"
+            "strum:audit": "tsx scripts/audit-strum-coverage.ts",
+            "hilojack:dev": "bash scripts/hilojack-dev.sh",
+            "hilojack:log": "node scripts/hilojack-log.mjs",
+            "hilojack:e2e": "node scripts/hilojack-multiclient.mjs"
       }
 }
