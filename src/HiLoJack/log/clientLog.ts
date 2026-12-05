@@ -24,7 +24,6 @@ export type ClientLogKind =
   | "reject" // an action was refused (locally before sending, or as a no-op on apply)
   | "rebuild" // actions arrived out of order; the state was refolded
   | "driver" // this client started / stopped driving bots
-  | "bot" // the driver chose a bot move
   | "ui" // page hidden / visible, settings changed, user clicks of note
   | "error"; // exceptions, failed writes, unhandled rejections
 

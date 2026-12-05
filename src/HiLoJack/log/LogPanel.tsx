@@ -23,7 +23,6 @@ const DEBUG_COLOR: Record<ClientLogEntry["kind"], string> = {
   reject: "#fca5a5",
   rebuild: "#fdba74",
   driver: "#86efac",
-  bot: "#a7f3d0",
   ui: "#a1a1aa",
   error: "#f87171",
 };
