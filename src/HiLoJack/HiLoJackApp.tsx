@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import { Lobby } from "./Lobby";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Lobby, inviteLink } from "./Lobby";
 import { useGame } from "./controller/useGame";
-import { getOrCreateUid, getStoredNickname } from "./controller/identity";
-import { SkinPicker, useSkin } from "./view/SkinPicker";
+import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
+import { SettingsButton, useSkin } from "./view/SkinPicker";
+import type { Action, Seat } from "./engine/types";
+import { SEATS } from "./engine/types";
+import { isBotUid } from "./controller/guard";
+import { botUid } from "./bot/heuristics";
+import { botStandIn, OFFLINE_GRACE_MS } from "./bot/useBotDriver";
+import { LogPanel, copyText } from "./log/LogPanel";
 import { SKINS } from "./view/skins";
 import { PhaseSwitcher } from "./view/shared/PhaseSwitcher";
 import { FIXTURES, type FixturePhase } from "./view/shared/__fixtures__/midHand";
@@ -61,12 +67,12 @@ export function HiLoJackApp() {
 }
 
 function DevApp() {
-  const [skin, setSkin] = useSkin();
+  const [skin] = useSkin();
   const [fixturePhase, setFixturePhase] = useState<FixturePhase>("playing");
   const SkinView = SKINS[skin];
   return (
     <div className="fixed inset-0 overflow-hidden">
-      <SkinPicker value={skin} onChange={setSkin} />
+      <SettingsButton />
       <SkinView
         state={FIXTURES[fixturePhase]}
         localSeat="S"
@@ -77,39 +83,132 @@ function DevApp() {
   );
 }
 
+function roomFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  const r = new URLSearchParams(window.location.search).get("room");
+  return r && /^[A-Z0-9]{4,8}$/i.test(r.trim()) ? r.trim().toUpperCase() : null;
+}
+
+// Keep ?room=CODE in the address bar, so a refresh (or a phone waking up and
+// reloading the tab) comes straight back to the same room and seat, and the
+// URL itself is the invite link.
+function writeRoomToUrl(room: string | null) {
+  const u = new URL(window.location.href);
+  if (room) u.searchParams.set("room", room);
+  else u.searchParams.delete("room");
+  window.history.replaceState({}, "", u.toString());
+}
+
 function OnlineApp() {
   const uid = useMemo(() => getOrCreateUid(), []);
-  const initialNick = useMemo(() => getStoredNickname(), []);
-  const [gameId, setGameId] = useState<string | null>(null);
+  const [nick, setNick] = useState(() => getStoredNickname());
+  const [gameId, setGameIdState] = useState<string | null>(() => roomFromUrl());
+  const setGameId = useCallback((g: string | null) => {
+    writeRoomToUrl(g);
+    setGameIdState(g);
+  }, []);
   const [skin, setSkin] = useSkin();
+  const [toast, setToast] = useState<string | null>(null);
 
-  const game = useGame(gameId, uid);
+  const game = useGame(gameId, uid, nick.trim());
   const SkinView = SKINS[skin];
+  const { localSeat, state, debug } = game;
 
-  // Only the HOST drives bots — otherwise multiple tabs would race on bot
-  // dispatch. The hostUid lives on /meta and is the uid that called createGame.
-  const isHost = !!(game.meta && game.meta.hostUid === uid);
+  // Bots are played by whichever client is the elected driver (useGame →
+  // electDriver), not just the room's creator, so the table keeps going if
+  // the creator leaves.
   const botSeats = useMemo(
-    () => (isHost && gameId ? deriveBotSeats(game.state.players, gameId) : new Set<never>()),
-    [isHost, gameId, game.state.players],
+    () => (gameId ? deriveBotSeats(state.players, gameId) : new Set<Seat>()),
+    [gameId, state.players],
   );
-  useBotDriver(game, botSeats as Set<any>);
+  useBotDriver(game, botSeats);
+
+  // Remember our seat; if a bot covered for us while we were away, take it back.
+  useEffect(() => {
+    if (gameId && localSeat) rememberSeat(gameId, localSeat);
+  }, [gameId, localSeat]);
+  const reclaimAt = useRef(0);
+  useEffect(() => {
+    if (!gameId || localSeat || !game.meta || game.version === 0) return;
+    const seat = rememberedSeat(gameId) as Seat | null;
+    if (!seat || !SEATS.includes(seat)) return;
+    const occ = state.players[seat];
+    if (!occ || !isBotUid(occ.uid) || state.phase.kind === "lobby") return;
+    if (Date.now() - reclaimAt.current < 3000) return;
+    reclaimAt.current = Date.now();
+    debug?.log("seat", `returning player: taking seat ${seat} back from ${occ.nickname}`);
+    const name = nick.trim() || occ.nickname.replace(/ \(bot\)$/, "");
+    void game.dispatch(
+      { type: "REPLACE_SEAT", seat, fromUid: occ.uid, uid, nickname: name },
+      { source: "auto", reason: "rejoin" },
+    );
+  }, [gameId, localSeat, game.version, game.meta, state, uid, nick, debug, game]);
+
+  const leaveRoom = useCallback(async () => {
+    if (gameId && localSeat) {
+      const occ = game.getState().players[localSeat];
+      if (game.getState().phase.kind === "lobby") {
+        await game.dispatch({ type: "LEAVE_SEAT", seat: localSeat, uid }, { reason: "left the room" });
+      } else if (occ) {
+        // Mid-game: a bot finishes the game in our seat.
+        await game.dispatch(
+          { type: "REPLACE_SEAT", seat: localSeat, fromUid: uid, uid: botUid(gameId, localSeat), nickname: botStandIn(occ.nickname) },
+          { reason: "left the game" },
+        );
+      }
+    }
+    if (gameId) rememberSeat(gameId, null);
+    debug?.log("ui", "left the room");
+    await debug?.flush();
+    setGameId(null);
+  }, [gameId, localSeat, uid, game, debug, setGameId]);
+
+  // Read-only hook for the multi-client test (scripts/hilojack-multiclient.mjs)
+  // and for poking at a live game from the console. Moves still go through the UI.
+  useEffect(() => {
+    const w = window as unknown as { __hljOnline?: unknown };
+    const g = game;
+    w.__hljOnline = {
+      get state() { return g.getState(); },
+      renderedState: state, // what the DOM currently shows (set after commit)
+      room: gameId,
+      uid,
+      localSeat,
+      version: game.version,
+      conn: game.conn,
+      isDriver: game.isDriver,
+      online: [...game.online],
+      debugText: () => debug?.toText() ?? "",
+      flushLog: () => debug?.flush(),
+    };
+  }, [game, gameId, uid, localSeat, debug, state]);
 
   const [forgeTheme] = useForgeTheme();
-  const reveal = useHandReveal(game.state, game.localSeat ?? "S");
+  const reveal = useHandReveal(state, localSeat ?? "S");
 
-  // Live mode: lobby until seated AND past the lobby phase, then the skin.
-  if (game.localSeat && game.state.phase.kind !== "lobby") {
+  const act = useCallback(
+    (a: Action) => {
+      void game.dispatch(a).then((r) => {
+        if (!r.ok && r.reason) {
+          setToast(r.reason);
+          setTimeout(() => setToast(null), 2500);
+        }
+      });
+    },
+    [game],
+  );
+
+  // Seated humans who have dropped off (shown as a banner at the table).
+  const offlineSeats = SEATS.filter((s) => {
+    const u = state.players[s]?.uid;
+    return u && !isBotUid(u) && u !== uid && !game.online.has(u);
+  });
+
+  // Live mode: lobby until seated AND past the lobby phase, then the table.
+  if (localSeat && state.phase.kind !== "lobby") {
     return (
       <div className="fixed inset-0 overflow-hidden">
-        <SkinView
-          state={game.state}
-          localSeat={game.localSeat}
-          dispatch={(a) => {
-            void game.dispatch(a);
-          }}
-          hideHandResult={reveal.visible}
-        />
+        <SkinView state={state} localSeat={localSeat} dispatch={act} hideHandResult={reveal.visible} />
         {reveal.visible && reveal.model && (
           <div className="fixed inset-0 z-[55]">
             <RevealView
@@ -124,20 +223,54 @@ function OnlineApp() {
                   autoFinish={false}
                   onClose={reveal.dismiss}
                   onContinue={async () => {
-                    const p = game.state.phase;
+                    const p = game.getState().phase;
                     if (p.kind === "scoring" && !p.applied) await game.dispatch({ type: "SCORE_HAND" });
-                    await game.dispatch({ type: "START_HAND" });
+                    if (game.getState().phase.kind === "scoring") await game.dispatch({ type: "START_HAND" });
                   }}
                 />
               }
             />
           </div>
         )}
+        {(game.conn !== "online" || offlineSeats.length > 0 || toast) && (
+          <div
+            className="fixed left-1/2 -translate-x-1/2 z-[58] flex flex-col items-center gap-1 pointer-events-none"
+            style={{ top: 56 }}
+            data-testid="hlj-net-banner"
+          >
+            {game.conn !== "online" && (
+              <div className="px-3 py-1 rounded-full bg-amber-600 text-white text-xs shadow">
+                {game.conn === "offline" ? "Reconnecting… your moves will send when you're back" : "Connecting…"}
+              </div>
+            )}
+            {offlineSeats.map((s) => {
+              const p = state.players[s]!;
+              const since = game.offlineSince.get(p.uid);
+              const secs = since ? Math.max(0, Math.round((Date.now() - since) / 1000)) : 0;
+              return (
+                <div key={s} className="px-3 py-1 rounded-full bg-zinc-900/85 text-white text-xs shadow">
+                  {p.nickname} is offline{secs > 3 ? ` (${secs}s)` : ""} — a bot covers if it's their turn for {OFFLINE_GRACE_MS / 1000}s
+                </div>
+              );
+            })}
+            {toast && <div className="px-3 py-1 rounded-full bg-rose-700 text-white text-xs shadow">{toast}</div>}
+          </div>
+        )}
         <GameChrome
           skin={skin}
           setSkin={setSkin}
           logger={game.logger}
+          debug={debug}
           logFilename={`hilojack-${gameId ?? "online"}.json`}
+          panel={
+            <OnlinePanel
+              gameId={gameId!}
+              conn={game.conn}
+              isDriver={game.isDriver}
+              version={game.version}
+              onLeave={leaveRoom}
+            />
+          }
         />
       </div>
     );
@@ -145,20 +278,58 @@ function OnlineApp() {
 
   return (
     <>
-      <SkinPicker value={skin} onChange={setSkin} />
       <Lobby
         uid={uid}
-        initialNick={initialNick}
+        nick={nick}
+        setNick={setNick}
         gameId={gameId}
         setGameId={setGameId}
         game={game}
+        onLeave={leaveRoom}
       />
-      <a
-        href="?tab=hilojack&full=1"
-        className="fixed bottom-3 left-3 z-50 px-3 py-1.5 rounded-md bg-black/70 text-white text-xs underline"
-      >
-        ← Practice vs bots
-      </a>
+      <SettingsButton />
+      {gameId && <LogPanel logger={game.logger} debug={debug} filename={`hilojack-${gameId}.json`} />}
     </>
+  );
+}
+
+function OnlinePanel({
+  gameId,
+  conn,
+  isDriver,
+  version,
+  onLeave,
+}: {
+  gameId: string;
+  conn: string;
+  isDriver: boolean;
+  version: number;
+  onLeave: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex flex-col gap-1.5 text-[11px]" data-testid="hlj-online-panel">
+      <div className="text-[10px] uppercase tracking-widest opacity-70">Online · room {gameId}</div>
+      <div className="font-mono opacity-80">
+        {conn === "online" ? "● connected" : conn === "offline" ? "○ offline" : "… connecting"} · v{version}
+        {isDriver ? " · driving bots" : ""}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <button
+          className="px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25"
+          onClick={async () => {
+            if (await copyText(inviteLink(gameId))) {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }
+          }}
+        >
+          {copied ? "Copied" : "Copy invite link"}
+        </button>
+        <button className="px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25" onClick={onLeave}>
+          Leave game
+        </button>
+      </div>
+    </div>
   );
 }
