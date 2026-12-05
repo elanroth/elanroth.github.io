@@ -66,7 +66,8 @@ describe("buildRevealModel", () => {
     const m = buildRevealModel(st, "S")!;
     expect(m.delta.us).toBe(-4);
     expect(m.verdict).toBe("We were set");
-    expect(m.note).toBe("5 bid missed: −4");
+    // E took the last trick, so the 5 failed on tricks as well as points
+    expect(m.note).toBe("5 bid missed (lost a trick): −4");
 
     const win = scored({ log: [T1], last: LAST_THEM, pitcher: "S", bid: 2, score: { NS: 19, EW: 3 } });
     const w = buildRevealModel(win, "S")!;

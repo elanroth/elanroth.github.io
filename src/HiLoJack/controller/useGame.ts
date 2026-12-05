@@ -224,7 +224,15 @@ export function useGame(gameId: string | null, localUid: string, nickname = ""):
   // ---- actions: fold the log in key order ----
   useEffect(() => {
     logRef.current = null;
-    if (!gameId || !meta) return;
+    if (!gameId || !meta) {
+      // Leaving a room (or switching to another one) must not keep showing the
+      // previous room's seats and table until the new room's meta arrives.
+      const blank = initialState(gameId ?? "_pending", 0);
+      liveRef.current = blank;
+      setState(blank);
+      setVersion(0);
+      return;
+    }
     let base: GameState = initialState(gameId, meta.randomSeed);
     base = reducer(base, { type: "SET_OPTIONS", targetScore: meta.targetScore });
     const log = new OrderedActionLog(base);

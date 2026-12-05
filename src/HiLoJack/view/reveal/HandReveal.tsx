@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GameState, Seat } from "../../engine/types";
 import type { ForgeTheme } from "../forgeTheme";
 import { buildRevealModel, type RevealModel } from "./revealModel";
@@ -17,8 +17,22 @@ export function useHandReveal(state: GameState, localSeat: Seat) {
   const model = useMemo(() => (source ? buildRevealModel(source, localSeat) : null), [source, localSeat]);
   const key = model ? `${state.gameId}:${state.randomSeed}:${model.hand}` : "";
   const [dismissed, setDismissed] = useState<string | null>(null);
+  // Forget a dismissal once the result is gone: "Replay hand" after game over
+  // replays a hand with the same key, and its result must show again.
+  useEffect(() => {
+    if (!model && dismissed !== null) setDismissed(null);
+  }, [model, dismissed]);
   const visible = !!model && dismissed !== key;
-  return { model, key, visible, gameOver: state.phase.kind === "gameOver", dismiss: () => setDismissed(key) };
+  return {
+    model,
+    key,
+    visible,
+    gameOver: state.phase.kind === "gameOver",
+    // This hand wins the game but its score isn't applied yet (an all-human
+    // online table waits for a press): the button must not say "Next hand".
+    endsGame: !!model?.gameOver,
+    dismiss: () => setDismissed(key),
+  };
 }
 
 export function RevealFooter({
@@ -27,12 +41,16 @@ export function RevealFooter({
   autoFinish,
   onContinue,
   onClose,
+  keyHint = true,
+  endsGame = false,
 }: {
   skin: RevealSkin;
   gameOver: boolean;
   autoFinish: boolean;
   onContinue: () => void;
   onClose: () => void;
+  keyHint?: boolean; // false where Space / Enter isn't wired up (online)
+  endsGame?: boolean; // the result being shown ends the game
 }) {
   const cls =
     skin === "B"
@@ -41,10 +59,10 @@ export function RevealFooter({
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
       <button className={cls} onClick={gameOver ? onClose : onContinue} data-testid="hlj-reveal-next">
-        {gameOver ? "Close" : "Next hand →"}
+        {gameOver ? "Close" : endsGame ? "Finish game →" : "Next hand →"}
       </button>
       <span className={autoFinish ? "" : "max-sm:hidden"} style={{ fontSize: 11, opacity: 0.7, color: skin === "B" ? "var(--muted)" : "rgba(255,255,255,.75)" }}>
-        {gameOver ? "" : autoFinish ? "Auto-finish is on: next hand in a moment" : "Space / Enter"}
+        {gameOver || endsGame ? "" : autoFinish ? "Auto-finish is on: next hand in a moment" : keyHint ? "Space / Enter" : ""}
       </span>
     </div>
   );
