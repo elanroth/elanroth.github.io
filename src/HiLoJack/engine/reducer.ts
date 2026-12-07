@@ -1,5 +1,5 @@
 import {
-  Action, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
+  Action, BOT_LEVELS, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
   cardEq, nextSeatCW, teamOf,
 } from "./types";
 import { newDeck, shuffle } from "./deck";
@@ -38,6 +38,8 @@ export function reducer(state: GameState, action: Action): GameState {
     case "SET_OPTIONS": {
       const next: GameState = { ...state };
       if (action.targetScore !== undefined) next.targetScore = action.targetScore;
+      // Bot strength can change at any time; it takes effect on the next bot move.
+      if (action.botLevel !== undefined && BOT_LEVELS.includes(action.botLevel)) next.botLevel = action.botLevel;
       return next;
     }
 
@@ -60,6 +62,21 @@ export function reducer(state: GameState, action: Action): GameState {
       return {
         ...state,
         players: { ...state.players, [action.seat]: null },
+      };
+    }
+
+    case "REPLACE_SEAT": {
+      const occupant = state.players[action.seat];
+      if (!occupant || occupant.uid !== action.fromUid) return state;
+      if (!action.uid || action.uid === action.fromUid) return state;
+      // One seat per uid: never let a replacement seat someone twice.
+      if (SEATS.some((s) => s !== action.seat && state.players[s]?.uid === action.uid)) return state;
+      return {
+        ...state,
+        players: {
+          ...state.players,
+          [action.seat]: { uid: action.uid, nickname: action.nickname },
+        },
       };
     }
 
