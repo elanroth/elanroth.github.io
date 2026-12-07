@@ -1,60 +1,66 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ForgeThemeToggle } from "./forgeTheme";
 
-export type SkinId = "A" | "B";
-
-const STORAGE_KEY = "hilojack_skin";
+// Forge (the purple design) is the only skin. The Felt Table skin was removed
+// on 2026-12-03 at Elan's request; the id type and hook stay so the skin
+// registry and the hand reveal keep their shape if another skin is ever added.
+export type SkinId = "B";
 
 export function useSkin(): [SkinId, (id: SkinId) => void] {
-  const [skin, setSkin] = useState<SkinId>(() => {
-    if (typeof window === "undefined") return "A";
-    try {
-      // "C" (the retired Suit Radar skin) and anything unknown migrate to A.
-      const stored = localStorage.getItem(STORAGE_KEY);
-      return stored === "B" ? "B" : "A";
-    } catch {
-      return "A";
-    }
-  });
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      localStorage.setItem(STORAGE_KEY, skin);
-    } catch {
-      /* ignore */
-    }
-  }, [skin]);
-  return [skin, setSkin];
+  return ["B", () => {}];
 }
 
-const LABELS: Record<SkinId, string> = {
-  A: "Felt Table",
-  B: "Forge",
-};
-
-export function SkinPicker({
-  value,
-  onChange,
-}: {
-  value: SkinId;
-  onChange: (id: SkinId) => void;
-}) {
+// Settings content. Today that is the purple tone (Light / Medium / Dark,
+// default Medium); it is shown only inside Settings, never up front.
+export function SettingsSection({ large = false }: { large?: boolean }) {
   return (
-    <div className="fixed top-2 left-2 z-50 p-2 rounded bg-black/70 text-white text-[11px] flex items-center gap-1 backdrop-blur-sm">
-      <span className="opacity-60 mr-1">skin:</span>
-      {(["A", "B"] as SkinId[]).map((id) => (
-        <button
-          key={id}
-          onClick={() => onChange(id)}
-          title={LABELS[id]}
-          className={`px-2 py-0.5 rounded ${
-            value === id ? "bg-amber-400 text-slate-900 font-semibold" : "bg-slate-700 hover:bg-slate-600"
-          }`}
-        >
-          {id} <span className="opacity-70">{LABELS[id]}</span>
-        </button>
-      ))}
-      {value === "B" && <ForgeThemeToggle />}
+    <div className="flex flex-col gap-1.5" data-testid="hlj-settings">
+      <div className={`${large ? "text-xs" : "text-[10px]"} uppercase tracking-widest opacity-70`}>Purple tone</div>
+      <ForgeThemeToggle large={large} />
     </div>
   );
+}
+
+// Desktop: a small "Settings" button in the top-left corner that opens a
+// popover with SettingsSection. (Phones get the same section in the ☰ menu.)
+export function SettingsButton() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="fixed top-2 left-2 z-50 text-white text-[11px]">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        data-testid="hlj-settings-button"
+        className="px-2 py-1 max-sm:px-3 max-sm:py-2 max-sm:text-xs rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm"
+        title="Settings"
+      >
+        ⚙ Settings
+      </button>
+      {open && (
+        <div className="mt-1 p-3 rounded-md bg-zinc-900/95 border border-white/15 shadow-xl">
+          <SettingsSection />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Back-compat name for callers that still render "the picker".
+export function SkinPicker({ inline = false }: { value?: SkinId; onChange?: (id: SkinId) => void; inline?: boolean }) {
+  return inline ? <SettingsSection large /> : <SettingsButton />;
 }

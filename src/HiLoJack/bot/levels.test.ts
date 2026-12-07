@@ -1,0 +1,377 @@
+import { describe, expect, it } from "vitest";
+import type {
+  Action, Bid, BidAmount, BotLevel, Card, GameState, PlayedCard, Rank, Seat, Suit, TrickRecord,
+} from "../engine/types";
+import { SEATS, cardEq, nextSeatCW, teamOf } from "../engine/types";
+import { initialState, reducer } from "../engine/reducer";
+import { legalPlays } from "../engine/rules";
+import { newDeck, rng } from "../engine/deck";
+import { nextBotAction, pickActionAtLevel } from "./heuristics";
+import { observe } from "./observe";
+import { cardId, legalMasks, loBit, newSim, play, result, seatIndex, turnOf } from "./sim";
+
+const c = (suit: Suit, rank: Rank): Card => ({ suit, rank });
+const PC = (seat: Seat, suit: Suit, rank: Rank): PlayedCard => ({ seat, card: { suit, rank } });
+
+function seated(seed = 1, target: 7 | 11 | 21 = 21): GameState {
+  let s = initialState("test", seed);
+  s = reducer(s, { type: "SET_OPTIONS", targetScore: target });
+  for (const seat of SEATS) s = reducer(s, { type: "JOIN_SEAT", seat, uid: `bot-${seat}-test`, nickname: seat });
+  return s;
+}
+
+function whoseTurn(s: GameState): Seat | null {
+  if (s.phase.kind === "bidding") return s.phase.turn;
+  if (s.phase.kind === "playing" && s.phase.trick.cards.length < 4) {
+    const t = s.phase.trick;
+    return t.cards.length === 0 ? t.leader : nextSeatCW(t.cards[t.cards.length - 1].seat);
+  }
+  return null;
+}
+
+// A position in the middle of a hand, built directly.
+function playing(o: {
+  trump: Suit;
+  pitcher: Seat;
+  bid?: BidAmount;
+  leader: Seat;
+  trick?: PlayedCard[];
+  hands: Partial<Record<Seat, Card[]>>;
+  handLog?: TrickRecord[];
+}): GameState {
+  const s = seated();
+  return {
+    ...s,
+    hands: { N: [], E: [], S: [], W: [], ...o.hands },
+    phase: {
+      kind: "playing",
+      trick: { cards: o.trick ?? [], leader: o.leader, winner: null },
+      trump: o.trump,
+      pitcher: o.pitcher,
+      bid: o.bid ?? 2,
+      handLog: o.handLog ?? [],
+    },
+  };
+}
+
+function cardOf(s: GameState, seat: Seat, level: BotLevel): Card {
+  const r = pickActionAtLevel(s, seat, level);
+  if (!r || r.action.type !== "PLAY_CARD") throw new Error("expected a card");
+  return r.action.card;
+}
+
+// Drive a whole game with `levelOf(seat)` choosing every bid and card.
+function playGame(seed: number, target: 7 | 11 | 21, levelOf: (seat: Seat) => BotLevel, maxHands = 200) {
+  let s = reducer(seated(seed, target), { type: "START_HAND" });
+  let hands = 0;
+  for (let guard = 0; guard < 50000 && s.phase.kind !== "gameOver"; guard++) {
+    let a: Action;
+    if (s.phase.kind === "scoring") {
+      if (s.phase.applied) {
+        if (++hands >= maxHands) break;
+        a = { type: "START_HAND" };
+      } else a = { type: "SCORE_HAND" };
+    } else if (s.phase.kind === "playing" && s.phase.trick.cards.length === 4) {
+      a = { type: "RESOLVE_TRICK" };
+    } else {
+      const seat = whoseTurn(s)!;
+      a = pickActionAtLevel(s, seat, levelOf(seat))!.action;
+    }
+    const next = reducer(s, a);
+    if (next === s) throw new Error(`engine refused ${JSON.stringify(a)} from a ${levelOf(whoseTurn(s) ?? "N")} bot`);
+    s = next;
+  }
+  return s;
+}
+
+describe("sim.ts agrees with the real engine", () => {
+  it("same legal cards at every turn and the same score at the end, over 150 random hands", () => {
+    for (let seed = 1; seed <= 150; seed++) {
+      const rand = rng(seed * 7 + 1);
+      let s = reducer(seated(seed), { type: "START_HAND" });
+      // Random legal auction.
+      while (s.phase.kind === "bidding") {
+        const seat = s.phase.turn;
+        const options: Bid[] = ["pass", 2, 3, 4, 5];
+        const legal = options.filter((b) => reducer(s, { type: "BID", seat, bid: b }) !== s);
+        s = reducer(s, { type: "BID", seat, bid: legal[Math.floor(rand() * legal.length)] });
+      }
+      if (s.phase.kind !== "playing") throw new Error("expected play");
+      const sim = newSim(seatIndex(s.phase.pitcher), s.phase.bid, [s.score.NS, s.score.EW], s.targetScore);
+      for (const seat of SEATS) {
+        for (const card of s.hands[seat]) {
+          const id = cardId(card);
+          sim.hands[seatIndex(seat) * 4 + ((id / 13) | 0)] |= 1 << id % 13;
+        }
+      }
+      const masks = new Int32Array(4);
+      while (s.phase.kind === "playing") {
+        if (s.phase.trick.cards.length === 4) {
+          s = reducer(s, { type: "RESOLVE_TRICK" });
+          continue;
+        }
+        const seat = whoseTurn(s)!;
+        expect(turnOf(sim)).toBe(seatIndex(seat));
+        const engineLegal =
+          s.phase.trump === null ? s.hands[seat] : legalPlays(s.hands[seat], s.phase.trick.cards, s.phase.trump);
+        legalMasks(sim, seatIndex(seat), masks);
+        const simLegal: number[] = [];
+        for (let x = 0; x < 4; x++) {
+          let m = masks[x];
+          while (m) {
+            simLegal.push(x * 13 + loBit(m));
+            m &= m - 1;
+          }
+        }
+        expect(simLegal.slice().sort((a, b) => a - b)).toEqual(engineLegal.map(cardId).sort((a, b) => a - b));
+        const card = engineLegal[Math.floor(rand() * engineLegal.length)];
+        s = reducer(s, { type: "PLAY_CARD", seat, card });
+        play(sim, seatIndex(seat), cardId(card));
+      }
+      if (s.phase.kind !== "scoring") throw new Error("expected scoring");
+      const r = result(sim);
+      expect(r.deltas).toEqual([s.phase.deltas.NS, s.phase.deltas.EW]);
+      expect(r.made).toBe(s.phase.pitcherMadeBid);
+    }
+  });
+});
+
+describe("bots only use what their seat can see", () => {
+  // Swap every card the seat can't see for a different unseen card. A bot
+  // that peeked at another hand would change its mind.
+  function reshuffleHidden(s: GameState, seat: Seat, seed: number): GameState {
+    const seen: Card[] = [...s.hands[seat]];
+    if (s.phase.kind === "playing") {
+      for (const t of s.phase.handLog) for (const p of t.cards) seen.push(p.card);
+      for (const p of s.phase.trick.cards) seen.push(p.card);
+    }
+    const pool = newDeck().filter((d) => !seen.some((x) => cardEq(x, d)));
+    const rand = rng(seed);
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const hands = { ...s.hands };
+    let at = 0;
+    for (const other of SEATS) {
+      if (other === seat) continue;
+      hands[other] = pool.slice(at, at + s.hands[other].length);
+      at += s.hands[other].length;
+    }
+    return { ...s, hands };
+  }
+
+  it("observe() copies only the acting seat's hand, and its void deductions are true", () => {
+    let s = reducer(seated(77), { type: "START_HAND" });
+    for (let guard = 0; guard < 400 && s.phase.kind !== "gameOver" && s.handsPlayed < 4; guard++) {
+      if (s.phase.kind === "playing" && s.phase.trick.cards.length < 4) {
+        const seat = whoseTurn(s)!;
+        const obs = observe(s, seat);
+        for (const other of SEATS) {
+          const j = seatIndex(other);
+          const mine = other === seat;
+          const held = s.hands[other].map(cardId);
+          expect(obs.left[j]).toBe(held.length);
+          for (let x = 0; x < 4; x++) {
+            const real = held.filter((id) => ((id / 13) | 0) === x).reduce((m, id) => m | (1 << id % 13), 0);
+            expect(obs.hands[j * 4 + x]).toBe(mine ? real : 0);
+            if ((obs.voids[j] >> x) & 1) expect(real).toBe(0);
+          }
+        }
+      }
+      const a: Action =
+        s.phase.kind === "scoring"
+          ? s.phase.applied
+            ? { type: "START_HAND" }
+            : { type: "SCORE_HAND" }
+          : s.phase.kind === "playing" && s.phase.trick.cards.length === 4
+            ? { type: "RESOLVE_TRICK" }
+            : pickActionAtLevel(s, whoseTurn(s)!, "medium")!.action;
+      s = reducer(s, a);
+    }
+  });
+
+  for (const level of ["medium", "hard"] as BotLevel[]) {
+    it(`${level}: the same bid or card whatever the hidden cards are`, () => {
+      let s = reducer(seated(level === "hard" ? 5 : 9), { type: "START_HAND" });
+      let checked = 0;
+      const want = level === "hard" ? 28 : 150;
+      for (let guard = 0; guard < 2000 && checked < want && s.phase.kind !== "gameOver"; guard++) {
+        const seat = whoseTurn(s);
+        if (seat) {
+          const real = pickActionAtLevel(s, seat, level)!.action;
+          const alt = pickActionAtLevel(reshuffleHidden(s, seat, guard + 1), seat, level)!.action;
+          expect(alt).toEqual(real);
+          checked++;
+          s = reducer(s, real);
+        } else if (s.phase.kind === "scoring") {
+          s = reducer(s, s.phase.applied ? { type: "START_HAND" } : { type: "SCORE_HAND" });
+        } else {
+          s = reducer(s, { type: "RESOLVE_TRICK" });
+        }
+      }
+      expect(checked).toBe(want);
+    });
+  }
+});
+
+describe("every level plays legal, complete games", () => {
+  it("easy, medium and hard tables all reach game over", () => {
+    expect(playGame(3, 11, () => "easy").phase.kind).toBe("gameOver");
+    expect(playGame(3, 11, () => "medium").phase.kind).toBe("gameOver");
+    expect(playGame(3, 7, () => "hard").phase.kind).toBe("gameOver");
+  });
+
+  it("hard gives the same answer for the same position", () => {
+    let s = reducer(seated(42), { type: "START_HAND" });
+    for (let i = 0; i < 12; i++) {
+      const seat = whoseTurn(s);
+      if (!seat) {
+        s = reducer(s, { type: "RESOLVE_TRICK" });
+        continue;
+      }
+      const a = pickActionAtLevel(s, seat, "hard")!;
+      expect(pickActionAtLevel(s, seat, "hard")).toEqual(a);
+      s = reducer(s, a.action);
+    }
+  });
+});
+
+describe("medium: point sense the easy bot lacks", () => {
+  // Spades are trump in all of these.
+  it("feeds a ten to partner's winning trick, keeps it off the opponents', and banks it when it can win", () => {
+    const hand = [c("H", 10), c("H", 4), c("D", 6)];
+    // South is last; partner North's ace is winning.
+    const partnerWins = playing({
+      trump: "S", pitcher: "N", leader: "W",
+      trick: [PC("W", "H", 7), PC("N", "H", "A"), PC("E", "H", 9)],
+      hands: { S: hand },
+    });
+    expect(cardOf(partnerWins, "S", "medium")).toEqual(c("H", 10));
+    expect(cardOf(partnerWins, "S", "easy")).toEqual(c("H", 4)); // the easy bot just plays low
+
+    // West is last; the opponents' ace is winning.
+    const theyWin = playing({
+      trump: "S", pitcher: "N", leader: "N",
+      trick: [PC("N", "H", "A"), PC("E", "H", 7), PC("S", "H", 5)],
+      hands: { W: hand },
+    });
+    expect(cardOf(theyWin, "W", "medium")).toEqual(c("H", 4));
+
+    // North is last; the opponents' nine is winning, so the ten takes the trick itself.
+    const tenWins = playing({
+      trump: "S", pitcher: "N", leader: "E",
+      trick: [PC("E", "H", 7), PC("S", "H", 5), PC("W", "H", 9)],
+      hands: { N: hand },
+    });
+    expect(cardOf(tenWins, "N", "medium")).toEqual(c("H", 10));
+  });
+
+  it("last to play, opponents winning a plain trick: trumps in with the Jack to bank it", () => {
+    const s = playing({
+      trump: "S", pitcher: "E", leader: "W",
+      trick: [PC("W", "H", "K"), PC("N", "H", 6), PC("E", "H", 9)],
+      hands: { S: [c("S", "J"), c("H", 3), c("D", 7)] },
+    });
+    expect(cardOf(s, "S", "medium")).toEqual(c("S", "J"));
+  });
+
+  it("trump led by an opponent's ace: keeps the Jack back and gives up a small trump", () => {
+    const s = playing({
+      trump: "S", pitcher: "W", leader: "W",
+      trick: [PC("W", "S", "A")],
+      hands: { N: [c("S", "J"), c("S", 6), c("D", 9), c("H", 4), c("C", 8)] },
+    });
+    expect(cardOf(s, "N", "medium")).toEqual(c("S", 6));
+  });
+
+  it("on lead with the top trump: draws trump", () => {
+    const s = playing({
+      trump: "S", pitcher: "N", leader: "N",
+      handLog: [{ cards: [PC("N", "S", "K"), PC("E", "S", 4), PC("S", "S", 7), PC("W", "S", 9)], winner: "N" }],
+      hands: { N: [c("S", "A"), c("S", 5), c("D", 10), c("H", 4), c("C", 8)] },
+    });
+    expect(cardOf(s, "N", "medium")).toEqual(c("S", "A"));
+  });
+
+  it("bids: passes junk, opens a real hand, and the stuck dealer bids 2", () => {
+    const bidding = (hand: Card[], bids: Partial<Record<Seat, Bid>>, turn: Seat, dealer: Seat): GameState => ({
+      ...seated(),
+      dealerSeat: dealer,
+      hands: { N: [], E: [], S: [], W: [], [turn]: hand },
+      phase: { kind: "bidding", turn, bids },
+    });
+    const junk = [c("C", 5), c("D", 7), c("H", 8), c("S", 6), c("C", 9), c("D", 4)];
+    const good = [c("S", "A"), c("S", "K"), c("S", "J"), c("S", 3), c("H", 5), c("D", 4)];
+    const bidOf = (s: GameState, seat: Seat, level: BotLevel) => {
+      const a = pickActionAtLevel(s, seat, level)!.action;
+      if (a.type !== "BID") throw new Error("expected a bid");
+      return a.bid;
+    };
+    for (const level of ["medium", "hard"] as BotLevel[]) {
+      expect(bidOf(bidding(junk, {}, "E", "N"), "E", level)).toBe("pass");
+      expect(bidOf(bidding(good, {}, "E", "N"), "E", level)).not.toBe("pass");
+      expect(bidOf(bidding(junk, { E: "pass", S: "pass", W: "pass" }, "N", "N"), "N", level)).toBe(2);
+    }
+  });
+});
+
+describe("the table's bot level", () => {
+  it("SET_OPTIONS changes it at any time and ignores nonsense", () => {
+    let s = seated();
+    expect(s.botLevel).toBeUndefined();
+    s = reducer(s, { type: "SET_OPTIONS", botLevel: "hard" });
+    expect(s.botLevel).toBe("hard");
+    expect(s.targetScore).toBe(21);
+    s = reducer(reducer(s, { type: "START_HAND" }), { type: "SET_OPTIONS", botLevel: "easy" });
+    expect(s.botLevel).toBe("easy");
+    s = reducer(s, { type: "SET_OPTIONS", botLevel: "godlike" as BotLevel });
+    expect(s.botLevel).toBe("easy");
+  });
+
+  it("nextBotAction follows the table's level", () => {
+    const smear = playing({
+      trump: "S", pitcher: "N", leader: "W",
+      trick: [PC("W", "H", 7), PC("N", "H", "A"), PC("E", "H", 9)],
+      hands: { S: [c("H", 10), c("H", 4), c("D", 6)] },
+    });
+    const seats = new Set<Seat>(["S"]);
+    const at = (level?: BotLevel) => {
+      const a = nextBotAction({ ...smear, botLevel: level }, seats)!.action;
+      return a.type === "PLAY_CARD" ? a.card : null;
+    };
+    expect(at("easy")).toEqual(c("H", 4));
+    expect(at("medium")).toEqual(c("H", 10));
+    expect(at(undefined)).toEqual(c("H", 10)); // unset means medium
+    expect(at("hard")).toEqual(c("H", 10));
+  });
+});
+
+describe("the levels are in order of strength", () => {
+  // Each deal is played twice with the seats swapped, so cards even out.
+  function match(a: BotLevel, b: BotLevel, games: number, target: 7 | 11 | 21) {
+    let winsA = 0;
+    let total = 0;
+    for (let g = 0; g < games; g++) {
+      const w1 = playGame(1000 + g, target, (seat) => (teamOf(seat) === "NS" ? a : b));
+      const w2 = playGame(1000 + g, target, (seat) => (teamOf(seat) === "NS" ? b : a));
+      if (w1.phase.kind === "gameOver") {
+        total++;
+        if (w1.phase.winner === "NS") winsA++;
+      }
+      if (w2.phase.kind === "gameOver") {
+        total++;
+        if (w2.phase.winner === "EW") winsA++;
+      }
+    }
+    return winsA / total;
+  }
+
+  it("medium beats easy in most games", () => {
+    expect(match("medium", "easy", 60, 11)).toBeGreaterThan(0.62);
+  });
+
+  it("hard beats medium over a short match", () => {
+    expect(match("hard", "medium", 5, 7)).toBeGreaterThanOrEqual(0.6);
+  }, 60000);
+});

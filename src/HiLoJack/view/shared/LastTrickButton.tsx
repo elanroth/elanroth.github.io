@@ -9,10 +9,15 @@ export function LastTrickButton({
   state,
   localSeat = "S",
   variant = "classic",
+  compact = false,
+  short = false,
 }: {
   state: GameState;
   localSeat?: Seat;
   variant?: "classic" | "forge";
+  // Phone layout: a 36px-tall button that lines up with the top bar.
+  compact?: boolean;
+  short?: boolean; // very narrow phones: "Last" so the top bar fits
 }) {
   const forge = variant === "forge";
   // Mouse: hovering the button (or the open popover) reveals the trick; moving
@@ -37,9 +42,13 @@ export function LastTrickButton({
         onPointerUp={(e) => {
           if (e.pointerType === "touch" || e.pointerType === "pen") setPinned((p) => !p);
         }}
-        className={forge ? "hlj-btn" : "px-2 py-1 text-xs rounded-md bg-amber-300 text-slate-900 font-semibold shadow"}
+        className={
+          forge
+            ? `hlj-btn ${compact ? "hlj-btn--sm" : ""}`
+            : `${compact ? "px-3 h-9" : "px-2 py-1"} text-xs rounded-md bg-amber-300 text-slate-900 font-semibold shadow`
+        }
       >
-        last trick
+        {short ? "last" : "last trick"}
       </button>
       {open && (
         // pt-2 (not margin) keeps the gap under the button inside the hover area.

@@ -153,6 +153,13 @@ export function rejectionReason(state: GameState, action: Action, n: Namer = sea
     case "LEAVE_SEAT":
       if (p.kind !== "lobby") return "game already started";
       return "seat not held by that player";
+    case "REPLACE_SEAT": {
+      const occ = state.players[action.seat];
+      if (!occ) return "seat is empty";
+      if (occ.uid !== action.fromUid) return `seat is now held by ${occ.nickname}, not the expected player`;
+      if (action.uid === action.fromUid) return "replacement is the same player";
+      return "that player already holds another seat";
+    }
     default:
       return "no-op";
   }
@@ -239,6 +246,11 @@ function scoringLine(next: GameState, n: Namer): string {
 export type DescribeOpts = {
   namer?: Namer;
   reason?: string; // bot's reason, if a bot chose this action
+  // Online games: the seat reading this log (null = watching, not seated).
+  // When set, the log holds only what that seat may know: its own dealt cards,
+  // no game seed (the seed reproduces every deal) and no bot reasons.
+  // Leave unset for practice, where the log shows everything.
+  viewer?: Seat | null;
 };
 
 export function describeTransition(
@@ -248,7 +260,8 @@ export function describeTransition(
   opts: DescribeOpts = {},
 ): LogDraft[] {
   const n = opts.namer ?? seatNamer;
-  const why = opts.reason ? ` — ${opts.reason}` : "";
+  const hidden = opts.viewer !== undefined;
+  const why = opts.reason && !hidden ? ` — ${opts.reason}` : "";
   const H = handNo(prev);
   const T = trickNo(prev);
   const score = (st: GameState) => `${n.team("NS")} ${st.score.NS}, ${n.team("EW")} ${st.score.EW}`;
@@ -277,12 +290,13 @@ export function describeTransition(
         hand: h,
         trick: 0,
         seat: d,
-        text: `deal hand ${h}: ${n.who(d)} ${verb(n, d, "deals", "deal")}, game seed ${next.randomSeed}, score ${score(next)}`,
-        data: { seed: next.randomSeed, dealer: d },
+        text: `deal hand ${h}: ${n.who(d)} ${verb(n, d, "deals", "deal")}, ${hidden ? "" : `game seed ${next.randomSeed}, `}score ${score(next)}`,
+        data: hidden ? { dealer: d } : { seed: next.randomSeed, dealer: d },
       });
       // The human's hand first, then everyone else in seat order.
       const order = [...SEATS].sort((a, b) => Number(n.isYou(b)) - Number(n.isYou(a)));
       for (const s of order) {
+        if (hidden && s !== opts.viewer) continue;
         out.push({
           kind: "deal",
           hand: h,
@@ -390,7 +404,14 @@ export function describeTransition(
       return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${action.nickname} sits down` }];
     case "LEAVE_SEAT":
       return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${n.name(action.seat)} left` }];
+    case "REPLACE_SEAT": {
+      const before = prev.players[action.seat]?.nickname ?? "open seat";
+      return [{ kind: "info", hand: H, trick: 0, seat: action.seat, text: `${action.nickname} takes over ${before}'s seat` }];
+    }
     case "SET_OPTIONS":
+      if (action.botLevel !== undefined && action.targetScore === undefined) {
+        return [{ kind: "info", hand: H, trick: 0, seat: null, text: `bots now play at ${next.botLevel ?? action.botLevel} level` }];
+      }
       return [
         { kind: "info", hand: H, trick: 0, seat: null, text: `options: target ${next.targetScore}` },
       ];

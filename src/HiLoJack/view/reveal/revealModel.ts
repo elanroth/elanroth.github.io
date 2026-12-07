@@ -30,7 +30,7 @@ export type RevealModel = {
   made: boolean;
   verdict: string; // "We made it" / "They were set"
   gameOver: string | null; // "We win" / "They win" when this hand ends the game
-  note: string | null; // e.g. "5 bid missed: −4", "set: −3"
+  note: string | null; // e.g. "5 bid missed (lost a trick): −4", "set: −3"
   teamNames: Record<Side, string>; // "Alice & You" / "Bob & Charlie"
   target: number;
 };
@@ -75,7 +75,10 @@ export function buildRevealModel(state: GameState, localSeat: Seat): RevealModel
   const ends = made && score[pitcherSide] >= state.targetScore;
 
   let note: string | null = null;
-  if (!made) note = p.bid === 5 ? "5 bid missed: −4" : `set: −${p.bid}`;
+  // A 5 bid can be missed with every point won (a trick went to the other
+  // side); say so, or "we took every point but were set" reads as a bug.
+  const lostTrick = p.handLog.some((t) => teamOf(t.winner) !== teamOf(p.pitcher));
+  if (!made) note = p.bid === 5 ? `5 bid missed${lostTrick ? " (lost a trick)" : ""}: −4` : `set: −${p.bid}`;
   else if (p.bid === 5) note = "5 bid made: +5";
 
   return {

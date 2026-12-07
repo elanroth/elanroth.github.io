@@ -53,7 +53,14 @@ export const db = getDatabase(app);
 // Local emulator support so you can develop without deploying
 let resolvedDbUrl = cfg.databaseURL ?? "";
 if (useEmulator) {
-  const host = readEnv("VITE_FIREBASE_EMULATOR_HOST", "VITE_FB_EMULATOR_HOST") ?? "127.0.0.1";
+  let host = readEnv("VITE_FIREBASE_EMULATOR_HOST", "VITE_FB_EMULATOR_HOST") ?? "127.0.0.1";
+  // Dev server opened from another device on the LAN (e.g. a phone at
+  // http://192.168.1.5:5173): "127.0.0.1" would point at the phone itself, so
+  // reach the emulator on the same machine that served the page.
+  const pageHost = typeof window !== "undefined" ? window.location.hostname : "";
+  if (["127.0.0.1", "localhost"].includes(host) && pageHost && !["localhost", "127.0.0.1"].includes(pageHost)) {
+    host = pageHost;
+  }
   const port = Number(readEnv("VITE_FIREBASE_EMULATOR_PORT", "VITE_FB_EMULATOR_PORT") ?? 9000);
   resolvedDbUrl = `http://${host}:${port}`;
   connectDatabaseEmulator(db, host, port);

@@ -185,7 +185,15 @@ function ForgeCard({
       onClick={!disabled ? onClick : undefined}
       data-card={`${card.rank}${card.suit}`}
       className={`hlj-forge-card ${clickable ? "hlj-forge-card--click" : ""} ${className}`}
-      style={{ ...base, background: "var(--card-face, #fff)", color }}
+      // Unplayable faces are dimmed, not made see-through: in an overlapped
+      // phone hand a translucent card shows the card beneath it through itself.
+      style={{
+        ...base,
+        background: "var(--card-face, #fff)",
+        color,
+        opacity: 1,
+        filter: disabled ? "grayscale(0.6) brightness(0.78)" : undefined,
+      }}
     >
       <CornerIndex
         card={card}

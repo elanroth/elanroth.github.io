@@ -12,6 +12,11 @@ export const RANKS: readonly Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, "J", "Q", "K"
 export const SEATS: readonly Seat[] = ["N", "E", "S", "W"] as const;
 
 export type Bid = "pass" | 2 | 3 | 4 | 5;
+
+// How strong the computer players are. One setting for the whole table.
+export type BotLevel = "easy" | "medium" | "hard";
+export const BOT_LEVELS: readonly BotLevel[] = ["easy", "medium", "hard"] as const;
+export const DEFAULT_BOT_LEVEL: BotLevel = "medium";
 export type BidAmount = 2 | 3 | 4 | 5;
 
 export type PlayedCard = { seat: Seat; card: Card };
@@ -51,6 +56,7 @@ export type GameState = {
   lastTrick: TrickRecord | null;   // only the immediately previous trick — see EXECPLAN cases 40–43
   score: Record<Team, number>;
   targetScore: 7 | 11 | 21;
+  botLevel?: BotLevel;             // unset = DEFAULT_BOT_LEVEL (rooms made before levels existed)
   phase: Phase;
   dealerSeat: Seat;
   randomSeed: number;
@@ -64,8 +70,13 @@ export type Action =
   | { type: "PLAY_CARD"; seat: Seat; card: Card }
   | { type: "RESOLVE_TRICK" }
   | { type: "SCORE_HAND" }
-  | { type: "SET_OPTIONS"; targetScore?: 7 | 11 | 21 }
-  | { type: "LEAVE_SEAT"; seat: Seat; uid: string };
+  | { type: "SET_OPTIONS"; targetScore?: 7 | 11 | 21; botLevel?: BotLevel }
+  | { type: "LEAVE_SEAT"; seat: Seat; uid: string }
+  // Hand a seat to someone else at any point in the game (online play: a bot
+  // takes over a disconnected player's seat, or the player takes it back).
+  // Compare-and-swap: applies only while the seat is held by `fromUid`, so two
+  // clients racing to take the same seat resolve to whichever lands first.
+  | { type: "REPLACE_SEAT"; seat: Seat; fromUid: string; uid: string; nickname: string };
 
 export function teamOf(seat: Seat): Team {
   return seat === "N" || seat === "S" ? "NS" : "EW";
