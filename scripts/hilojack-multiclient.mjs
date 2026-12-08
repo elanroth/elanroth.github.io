@@ -2,14 +2,15 @@
 // Multi-client end-to-end test for online Hi-Lo-Jack.
 //
 // Opens several independent browser contexts (separate localStorage = separate
-// players, like separate devices), creates a room in one, joins the others by
-// invite link, takes seats, fills the rest with bots, and plays real hands by
-// clicking the UI. Along the way it checks that every client converges on the
+// players, like separate devices), sends them all to the lobby (a lobby of its
+// own, ?hjlobby=e2e-…, never the one real people use), takes seats, fills the
+// rest with bots, and plays real hands by clicking the UI. Along the way it checks that every client converges on the
 // same state, that each client only renders its own hand, that only the
 // player whose turn it is gets enabled controls, and (with chaos on) that a
 // refreshed client rejoins its seat, that a departed player's seat is covered
 // by a bot (with driver hand-off when the departed player was the driver),
-// and that the player gets the seat back when they return.
+// that the player gets the seat back when they return, and that "New game"
+// moves every client to one fresh table with the seats kept.
 //
 // Needs the dev stack running:   npm run hilojack:dev
 // Then:                          npm run hilojack:e2e -- [options]
@@ -18,7 +19,7 @@
 //   --hands N        hands to complete (default 1)
 //   --no-chaos       skip the refresh / leave / return checks
 //   --headed         show the browsers
-//   --keep           keep the test room in the database afterwards (default: delete it)
+//   --keep           keep the test tables in the database afterwards (default: delete them)
 // Uses the system Google Chrome via playwright-core (no browser download).
 
 import { chromium } from "playwright-core";
@@ -128,34 +129,51 @@ function turnOf(phase) {
   return null;
 }
 
-// ---- smoke: practice mode (offline, vs 3 bots) still renders without errors ----
+// ---- smoke: the start screen offers both ways in, and single player renders ----
 {
   const ctx = await browser.newContext({ viewport: { width: 1180, height: 820 } });
   const pg = await ctx.newPage();
   const errs = [];
   pg.on("pageerror", (e) => errs.push(String(e)));
   await pg.goto(`${URL_BASE}/?tab=hilojack&full=1`);
-  const ok = await pg.getByTestId("hlj-settings-button").isVisible({ timeout: 10000 }).catch(() => false);
+  const solo = await pg.getByTestId("hlj-menu-solo").isVisible({ timeout: 10000 }).catch(() => false);
+  const lobby = await pg.getByTestId("hlj-menu-lobby").isVisible().catch(() => false);
+  if (!solo || !lobby) fail(`start screen: single player visible=${solo}, lobby visible=${lobby}`);
+  else say("start screen shows Single player and Lobby");
+  await pg.getByTestId("hlj-menu-solo").click();
+  await pg.waitForURL(/solo=1/, { timeout: 10000 }).catch(() => {});
+  // The table (not the start screen, which has a Settings button too) is up once cards are dealt.
+  const ok = await pg.locator("[data-testid^='hlj-card-']").first().waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false);
   await sleep(1500);
-  if (!ok || errs.length) fail(`practice mode: settings visible=${ok}, errors: ${errs.slice(0, 2).join(" | ")}`);
-  else say("practice mode renders cleanly");
+  const cards = await pg.locator("[data-testid^='hlj-card-']").count();
+  if (!ok || !/solo=1/.test(pg.url()) || errs.length) fail(`single player: table visible=${ok}, url ${pg.url()}, cards ${cards}, errors: ${errs.slice(0, 2).join(" | ")}`);
+  else say("single player renders cleanly");
   await ctx.close();
 }
 
 // ---- lobby ----
-const lobbyUrl = `${URL_BASE}/?tab=hilojack&full=1&lobby=1`;
+// Every client opens the same address; there is no code to pass around.
+const LOBBY = `e2e-${Date.now().toString(36)}`;
+const lobbyUrl = `${URL_BASE}/?tab=hilojack&full=1&lobby=1&hjlobby=${LOBBY}`;
+const inviteUrl = lobbyUrl;
+const roomOf = (c) => c.page.evaluate(() => window.__hljOnline?.room ?? null);
 const host = await openClient(0, lobbyUrl);
-await host.page.getByTestId("hlj-nick").fill(host.name);
-await host.page.getByTestId("hlj-create").click();
-const room = (await host.page.getByTestId("hlj-room-code").textContent({ timeout: 15000 })).trim();
-say(`room ${room} created by ${host.name}`);
-const inviteUrl = `${URL_BASE}/?tab=hilojack&full=1&lobby=1&room=${room}`;
+await host.page.getByTestId("hlj-nick").fill(host.name, { timeout: 15000 });
+const room = await roomOf(host);
+say(`lobby ${LOBBY}: ${host.name} arrived first, table ${room}`);
+const rooms = new Set([room]);
 
 await host.page.getByTestId("hlj-take-N").click();
 for (let i = 1; i < HUMANS; i++) {
-  const c = await openClient(i, inviteUrl);
-  await c.page.getByTestId("hlj-nick").fill(c.name);
+  const c = await openClient(i, lobbyUrl);
+  await c.page.getByTestId("hlj-nick").fill(c.name, { timeout: 15000 });
+  const r = await roomOf(c);
+  if (r !== room) fail(`${c.name} landed at table ${r}, not ${room}: the lobby must have one table`);
   await c.page.getByTestId(`hlj-take-${c.seat}`).click();
+}
+{
+  const here = (await host.page.getByTestId("hlj-here").textContent().catch(() => "")) ?? "";
+  if (!here.startsWith(`${HUMANS} `)) fail(`lobby shows "${here.trim()}", expected ${HUMANS} here`);
 }
 if (HUMANS < 4) await host.page.getByTestId("hlj-fill-bots").click();
 await host.page.getByTestId("hlj-start").click({ timeout: 15000 });
@@ -367,10 +385,48 @@ for (const c of clients) if (c.errors?.length) fail(`${c.name} page errors: ${c.
 if (f.handsPlayed < HANDS && f.phase.kind !== "gameOver") fail(`only ${f.handsPlayed}/${HANDS} hands completed`);
 if (CHAOS && chaosStage < 4) fail(`chaos sequence stopped at stage ${chaosStage} (hand ended first?)`);
 
+// ---- new game: one press moves the whole lobby to a fresh table ----
+{
+  const before = f;
+  const problemsBefore = problems.length;
+  const c = finals.find(([cl]) => !cl.phone)?.[0] ?? finals[0][0];
+  say(`${c.name} presses New game`);
+  c.page.once("dialog", (d) => d.accept());
+  await c.page.getByTestId("hlj-online-panel").getByRole("button", { name: "New game" }).click();
+  const dl = Date.now() + 20000;
+  let after = [];
+  while (Date.now() < dl) {
+    after = [];
+    for (const [cl] of finals) after.push([cl, await roomOf(cl), await snap(cl)]);
+    const moved = after.every(([, r, s]) => r && r !== room && s?.phase.kind === "lobby" && s.seat);
+    if (moved && new Set(after.map(([, , s]) => s.json)).size === 1) break;
+    await sleep(300);
+  }
+  const newRooms = new Set(after.map(([, r]) => r));
+  for (const r of newRooms) if (r) rooms.add(r);
+  if (newRooms.size !== 1 || newRooms.has(room)) fail(`after New game the clients are at tables ${[...newRooms]} (old table ${room})`);
+  for (const [cl, , s] of after) {
+    if (s?.phase.kind !== "lobby") fail(`${cl.name}: new table is in phase ${s?.phase.kind}, expected lobby`);
+    if (s?.seat !== cl.seat) fail(`${cl.name}: seat ${s?.seat} at the new table, expected ${cl.seat}`);
+  }
+  const s0 = after[0]?.[2];
+  if (s0) {
+    const bots = SEATS.filter((x) => before.players[x]?.uid?.startsWith("bot-") && !/ \(bot\)$/.test(before.players[x].nickname));
+    for (const x of bots) if (!s0.players[x]?.uid?.startsWith("bot-")) fail(`bot seat ${x} was not carried to the new table`);
+    if (s0.score.NS !== 0 || s0.score.EW !== 0 || s0.handsPlayed !== 0) fail("new table did not start from zero");
+    if (problems.length === problemsBefore) say(`all ${after.length} clients moved to table ${[...newRooms][0]}, seats kept, score 0–0`);
+    // and it is playable: deal the first hand of the new game
+    await c.page.getByTestId("hlj-start").click({ timeout: 15000 }).catch(() => fail("could not deal at the new table"));
+    const dealt = await c.page.waitForFunction(() => window.__hljOnline?.state.phase.kind === "bidding", null, { timeout: 10000 }).then(() => true).catch(() => false);
+    if (!dealt) fail("the new table did not reach bidding after Deal");
+    else say("first hand of the new game dealt");
+  }
+}
+
 // Make sure every client has uploaded its debug log, then check the server copy.
 for (const [c] of finals) await c.page.evaluate(() => window.__hljOnline?.flushLog?.()).catch(() => {});
 await sleep(1500);
-say(`room log: node scripts/hilojack-log.mjs ${room}${KEEP ? "" : "  (room deleted after this run; use --keep to inspect)"}`);
+say(`table log: node scripts/hilojack-log.mjs ${room}${KEEP ? "" : "  (tables deleted after this run; use --keep to inspect)"}`);
 const { execFileSync } = await import("node:child_process");
 try {
   const out = execFileSync(process.execPath, ["scripts/hilojack-log.mjs", room], { encoding: "utf8" });
@@ -381,10 +437,12 @@ try {
   fail(`could not pull the room log: ${e.message}`);
 }
 if (!KEEP) {
-  try {
-    execFileSync(process.execPath, ["scripts/hilojack-log.mjs", room, "--delete"], { encoding: "utf8" });
-  } catch {
-    /* ignore */
+  for (const r of rooms) {
+    try {
+      execFileSync(process.execPath, ["scripts/hilojack-log.mjs", r, "--delete", "--lobby", LOBBY], { encoding: "utf8" });
+    } catch {
+      /* ignore */
+    }
   }
 }
 

@@ -11,4 +11,6 @@ export type SkinProps = {
   // When the host shows the hand-reveal window, the skin hides its own
   // scoring / game-over panels so the two don't stack.
   hideHandResult?: boolean;
+  // When present, the game-over panel offers a "New game" button.
+  onNewGame?: () => void;
 };
