@@ -41,6 +41,7 @@ export function RevealFooter({
   autoFinish,
   onContinue,
   onClose,
+  onNewGame,
   keyHint = true,
   endsGame = false,
 }: {
@@ -49,6 +50,7 @@ export function RevealFooter({
   autoFinish: boolean;
   onContinue: () => void;
   onClose: () => void;
+  onNewGame?: () => void; // game over: offer the next game right here
   keyHint?: boolean; // false where Space / Enter isn't wired up (online)
   endsGame?: boolean; // the result being shown ends the game
 }) {
@@ -58,9 +60,20 @@ export function RevealFooter({
       : "px-4 py-2 rounded-md bg-amber-300 text-slate-900 font-semibold shadow hover:bg-amber-200 transition";
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-      <button className={cls} onClick={gameOver ? onClose : onContinue} data-testid="hlj-reveal-next">
-        {gameOver ? "Close" : endsGame ? "Finish game →" : "Next hand →"}
-      </button>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+        {gameOver && onNewGame && (
+          <button className={cls} onClick={onNewGame} data-testid="hlj-reveal-new-game">
+            New game →
+          </button>
+        )}
+        <button
+          className={gameOver && onNewGame && skin === "B" ? "hlj-btn" : cls}
+          onClick={gameOver ? onClose : onContinue}
+          data-testid="hlj-reveal-next"
+        >
+          {gameOver ? "Close" : endsGame ? "Finish game →" : "Next hand →"}
+        </button>
+      </div>
       <span className={autoFinish ? "" : "max-sm:hidden"} style={{ fontSize: 11, opacity: 0.7, color: skin === "B" ? "var(--muted)" : "rgba(255,255,255,.75)" }}>
         {gameOver || endsGame ? "" : autoFinish ? "Auto-finish is on: next hand in a moment" : keyHint ? "Space / Enter" : ""}
       </span>
