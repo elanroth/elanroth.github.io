@@ -18,6 +18,7 @@ export function GameChrome({
   logFilename,
   panel,
   debug,
+  onExit,
 }: {
   skin: SkinId;
   setSkin: (id: SkinId) => void;
@@ -25,6 +26,7 @@ export function GameChrome({
   logFilename: string;
   panel?: ReactNode;
   debug?: ClientLog | null; // online games: structured debug log (LogPanel "Debug" tab)
+  onExit?: () => void; // back to the start screen (Single player / Lobby)
 }) {
   const { compact } = useViewport();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -34,6 +36,18 @@ export function GameChrome({
     return (
       <>
         <SkinPicker value={skin} onChange={setSkin} />
+        {onExit && (
+          // Beside the Settings button (top-left), in the same look.
+          <button
+            type="button"
+            onClick={onExit}
+            data-testid="hlj-exit"
+            title="Back to the start screen"
+            className="fixed top-2 left-[92px] z-50 px-2 py-1 rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm text-white text-[11px]"
+          >
+            ← Menu
+          </button>
+        )}
         {panel && (
           <div
             className="fixed bottom-3 left-3 z-[60] flex flex-col gap-1.5 p-2 rounded-md bg-zinc-900/85 text-white shadow-lg border border-white/15"
@@ -78,6 +92,19 @@ export function GameChrome({
                 ✕
               </button>
             </div>
+            {onExit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onExit();
+                }}
+                data-testid="hlj-exit"
+                className="self-start px-4 py-2.5 rounded-md bg-white text-zinc-900 text-sm font-semibold"
+              >
+                ← Main menu
+              </button>
+            )}
             {panel && (
               // Buttons marked data-menu-close (New game, Redeal, …) also close
               // the sheet, so the new deal isn't hidden behind it.
