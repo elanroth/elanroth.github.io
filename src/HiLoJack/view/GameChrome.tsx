@@ -1,16 +1,16 @@
 import { useState, type ReactNode } from "react";
-import { SkinPicker, type SkinId } from "./SkinPicker";
+import { CornerBar, SkinPicker, type SkinId } from "./SkinPicker";
 import { LogPanel } from "../log/LogPanel";
 import type { GameLogger } from "../log/logger";
 import type { ClientLog } from "../log/clientLog";
-import { useViewport } from "./shared/useViewport";
+import { cornerMode, useViewport } from "./shared/useViewport";
 
 // Everything around the table that is not the game itself: Settings,
 // the mode's own controls (`panel`, e.g. the practice toolbar) and the event log.
 //
-// Desktop: the three float in the corners, as before.
+// Desktop: they float in the corners; top-left is the back arrow and Settings.
 // Phone:   they would cover the cards, so they collapse into one ☰ button
-//          that opens a bottom sheet.
+//          (beside the back arrow) that opens a bottom sheet.
 export function GameChrome({
   skin,
   setSkin,
@@ -28,26 +28,15 @@ export function GameChrome({
   debug?: ClientLog | null; // online games: structured debug log (LogPanel "Debug" tab)
   onExit?: () => void; // back to the start screen (Single player / Lobby)
 }) {
-  const { compact } = useViewport();
+  const { compact, w } = useViewport();
+  const corner = cornerMode(w);
   const [menuOpen, setMenuOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
 
   if (!compact) {
     return (
       <>
-        <SkinPicker value={skin} onChange={setSkin} />
-        {onExit && (
-          // Beside the Settings button (top-left), in the same look.
-          <button
-            type="button"
-            onClick={onExit}
-            data-testid="hlj-exit"
-            title="Back to the start screen"
-            className="fixed top-2 left-[92px] z-50 px-2 py-1 rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm text-white text-[11px]"
-          >
-            ← Menu
-          </button>
-        )}
+        <CornerBar onBack={onExit} />
         {panel && (
           <div
             className="fixed bottom-3 left-3 z-[60] flex flex-col gap-1.5 p-2 rounded-md bg-zinc-900/85 text-white shadow-lg border border-white/15"
@@ -63,16 +52,18 @@ export function GameChrome({
 
   return (
     <>
-      <button
-        type="button"
-        aria-label="Menu"
-        aria-expanded={menuOpen}
-        onClick={() => setMenuOpen(true)}
-        data-testid="hlj-menu-button"
-        className="fixed top-2 left-2 z-[60] w-9 h-9 flex items-center justify-center rounded-md bg-zinc-900/85 text-white text-lg leading-none shadow-lg border border-white/20"
-      >
-        ☰
-      </button>
+      <CornerBar onBack={corner === "menu" ? undefined : onExit} iconOnly={corner !== "labels"}>
+        <button
+          type="button"
+          aria-label="Menu"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen(true)}
+          data-testid="hlj-menu-button"
+          className="hlj-corner-btn hlj-corner-btn--icon"
+        >
+          <span className="hlj-corner-glyph" aria-hidden>☰</span>
+        </button>
+      </CornerBar>
 
       {menuOpen && (
         <div className="fixed inset-0 z-[70]" data-testid="hlj-menu">
@@ -99,10 +90,10 @@ export function GameChrome({
                   setMenuOpen(false);
                   onExit();
                 }}
-                data-testid="hlj-exit"
+                data-testid="hlj-exit-sheet"
                 className="self-start px-4 py-2.5 rounded-md bg-white text-zinc-900 text-sm font-semibold"
               >
-                ← Main menu
+                ← Main page
               </button>
             )}
             {panel && (

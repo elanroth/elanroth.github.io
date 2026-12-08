@@ -55,8 +55,27 @@ export function useForgeTheme(): [ForgeTheme, (t: ForgeTheme) => void] {
 }
 
 // Three-segment control (Light · Medium · Dark), shown in Settings.
-export function ForgeThemeToggle({ large = false }: { large?: boolean } = {}) {
+// `forge`: drawn in the Forge look, for the Settings popover (which sits on the
+// purple page). Otherwise the dark look of the phone's menu sheet.
+export function ForgeThemeToggle({ large = false, forge = false }: { large?: boolean; forge?: boolean } = {}) {
   const [theme, setTheme] = useForgeTheme();
+  if (forge) {
+    return (
+      <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Purple tone" data-testid="hlj-forge-theme">
+        {FORGE_THEMES.map(({ id, label }) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={theme === id}
+            onClick={() => setTheme(id)}
+            className={`hlj-btn ${theme === id ? "hlj-btn--solid" : ""}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    );
+  }
   return (
     <div
       className="flex items-center self-start rounded overflow-hidden border border-white/20"

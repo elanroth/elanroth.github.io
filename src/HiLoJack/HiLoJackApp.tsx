@@ -6,7 +6,7 @@ import { useGame } from "./controller/useGame";
 import { lobbyFromUrl, useLobby } from "./controller/useLobby";
 import { carrySeats } from "./controller/carrySeats";
 import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
-import { SettingsButton, useSkin } from "./view/SkinPicker";
+import { CornerBar, SettingsButton, useSkin } from "./view/SkinPicker";
 import type { Action, BotLevel, Seat } from "./engine/types";
 import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
 import { BotLevelPicker } from "./view/BotLevelPicker";
@@ -322,10 +322,9 @@ function OnlineApp() {
         gameId={gameId}
         lobbyError={lobby.error}
         game={game}
-        onLeave={leaveRoom}
         onNewTable={newGame}
       />
-      <SettingsButton />
+      <CornerBar onBack={() => void leaveRoom()} />
       {gameId && <LogPanel logger={game.logger} debug={debug} filename={`hilojack-${gameId}.json`} />}
     </>
   );
