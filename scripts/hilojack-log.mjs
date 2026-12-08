@@ -2,12 +2,14 @@
 // Pull a Hi-Lo-Jack room's debug log (every client's, merged by time) from
 // the Realtime Database, e.g. to see what happened on someone's phone.
 //
+//   node scripts/hilojack-log.mjs lobby --prod         # the table the lobby is at right now
 //   node scripts/hilojack-log.mjs ROOM                 # local emulator (npm run hilojack:dev)
 //   node scripts/hilojack-log.mjs ROOM --prod          # the live database (URL from .env.local / env)
 //   node scripts/hilojack-log.mjs ROOM --db https://<name>.firebaseio.com
 //   options: --json (raw), --client <id> (one client only), --tail N (last N lines),
 //            --actions (also print the shared action log), --delete (remove the room; asks no questions,
-//            use for test rooms only)
+//            use for test rooms only), --lobby NAME (which lobby "lobby" means, default main;
+//            with --delete, also removes that lobby's pointer)
 //
 // Reads /hilojack/ROOM/logs/{client}/{info,e/*}. Each line:
 //   time  client(nick@seat)  v<state version>  KIND  message  {data}
@@ -25,7 +27,7 @@ const opt = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
 };
-const room = args.find((a, i) => !a.startsWith("--") && !["--db", "--client", "--tail"].includes(args[i - 1]));
+let room = args.find((a, i) => !a.startsWith("--") && !["--db", "--client", "--tail", "--lobby"].includes(args[i - 1]));
 if (!room) {
   console.error("usage: node scripts/hilojack-log.mjs ROOM [--prod | --db URL] [--json] [--client ID] [--tail N] [--actions]");
   process.exit(2);
@@ -85,11 +87,28 @@ async function getJson(p) {
   return res.json();
 }
 
+// There are no room codes in the app any more: "lobby" means whichever table
+// the lobby points at now.
+const lobbyName = (opt("--lobby") ?? "main").toLowerCase().replace(/[^a-z0-9-]/g, "") || "main";
+if (room === "lobby") {
+  const ptr = await getJson(`hilojackMeta/_lobby/${lobbyName}`).catch(() => null);
+  if (!ptr?.gameId) {
+    console.error(`Lobby "${lobbyName}" has no table yet at ${base}.`);
+    process.exit(1);
+  }
+  room = ptr.gameId;
+  console.error(`lobby "${lobbyName}" is at table ${room} (since ${new Date(ptr.since).toLocaleString()})`);
+}
+
 if (flag("--delete")) {
   const url = `${base}/hilojack/${room}.json${query}`;
   const res = await fetch(url, { method: "DELETE" });
   const res2 = await fetch(`${base}/hilojackMeta/${room}.json${query}`, { method: "DELETE" });
   console.log(`deleted room ${room}: ${res.status} / meta ${res2.status}`);
+  if (opt("--lobby") && lobbyName !== "main") {
+    const res3 = await fetch(`${base}/hilojackMeta/_lobby/${lobbyName}.json${query}`, { method: "DELETE" });
+    console.log(`deleted lobby pointer ${lobbyName}: ${res3.status}`);
+  }
   process.exit(0);
 }
 

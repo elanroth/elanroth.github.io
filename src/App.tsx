@@ -249,7 +249,7 @@ const GAME_CARDS: GameCard[] = [
   {
     id: "hilojack",
     title: "Hi-Lo-Jack",
-    description: "The 2-on-2 trick-taking card game (Pitch, to some). Share a lobby code with friends; bots fill empty seats.",
+    description: "The 2-on-2 trick-taking card game (Pitch, to some). Play alone against bots, or sit down in the lobby with whoever is there.",
     imageUrl: "/images/HiLoJack_Photo.png",
     onOpen: openHiLoJackInNewTab,
   },

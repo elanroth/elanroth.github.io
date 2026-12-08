@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hi-Lo-Jack local dev: the Firebase Realtime Database emulator + the Vite dev server.
 #
-#   npm run hilojack:dev            # this computer only  → http://localhost:5173/?tab=hilojack&full=1&lobby=1
+#   npm run hilojack:dev            # this computer only  → http://localhost:5173/?tab=hilojack&full=1
 #   npm run hilojack:dev -- --host  # also on the LAN, so a phone on the same Wi-Fi can join
 #
 # The emulator (port 9000) is started only if nothing is listening there yet,

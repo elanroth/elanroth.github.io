@@ -7,6 +7,7 @@ import { usePracticeGame } from "./usePracticeGame";
 import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
 import { BOT_LEVEL_LABEL, BotLevelPicker } from "../view/BotLevelPicker";
+import { HLJ_HREF } from "../links";
 
 // Opened from a home-screen icon? The icon keeps the URL it was added with,
 // ?seed= included, so honouring that seed would throw away the game in
@@ -31,9 +32,7 @@ function seedFromUrl(): number | null {
   return Number.isFinite(n) ? Math.floor(Math.abs(n)) >>> 0 : null;
 }
 
-const ONLINE_HREF = "?tab=hilojack&full=1&lobby=1";
-
-// Practice mode: you (South) vs three bots, no Firebase, no lobby.
+// Single player: you (South) vs three bots, on this device only.
 export function PracticeApp() {
   const game = usePracticeGame(seedFromUrl());
   const [skin, setSkin] = useSkin();
@@ -71,6 +70,7 @@ export function PracticeApp() {
         localSeat={game.localSeat}
         dispatch={game.dispatch}
         hideHandResult={reveal.visible}
+        onNewGame={() => game.newGame()}
       />
       {reveal.visible && reveal.model && (
         <div className="fixed inset-0 z-[55]">
@@ -87,6 +87,7 @@ export function PracticeApp() {
                 autoFinish={game.autoFinish}
                 onContinue={game.continueGame}
                 onClose={reveal.dismiss}
+                onNewGame={() => game.newGame()}
               />
             }
           />
@@ -101,7 +102,7 @@ export function PracticeApp() {
         panel={
           <>
         <div className="text-[10px] uppercase tracking-widest opacity-70">
-          Practice · vs 3 {BOT_LEVEL_LABEL[game.botLevel].toLowerCase()} bots
+          Single player · vs 3 {BOT_LEVEL_LABEL[game.botLevel].toLowerCase()} bots
         </div>
         <BotLevelPicker value={game.botLevel} onChange={game.setBotLevel} large={compact} />
         <div className={`font-mono ${small}`}>
@@ -128,9 +129,14 @@ export function PracticeApp() {
         {!game.autoFinish && !compact && (
           <div className="text-[10px] opacity-60">Space / Enter: next trick or hand</div>
         )}
-        <a href={ONLINE_HREF} className={`${small} underline opacity-80 hover:opacity-100`}>
-          Play online →
-        </a>
+        <div className={`flex gap-3 ${small}`}>
+          <a href={HLJ_HREF.menu} className="underline opacity-80 hover:opacity-100">
+            ← Menu
+          </a>
+          <a href={HLJ_HREF.lobby} className="underline opacity-80 hover:opacity-100">
+            Lobby →
+          </a>
+        </div>
           </>
         }
       />
