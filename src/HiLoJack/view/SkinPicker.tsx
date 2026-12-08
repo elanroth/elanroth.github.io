@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ForgeThemeToggle } from "./forgeTheme";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ForgeThemeToggle, useForgeTheme } from "./forgeTheme";
 
 // Forge (the purple design) is the only skin. The Felt Table skin was removed
 // on 2026-12-03 at Elan's request; the id type and hook stay so the skin
@@ -21,9 +21,9 @@ export function SettingsSection({ large = false }: { large?: boolean }) {
   );
 }
 
-// Desktop: a small "Settings" button in the top-left corner that opens a
-// popover with SettingsSection. (Phones get the same section in the ☰ menu.)
-export function SettingsButton() {
+// The Settings button and its popover, in the Forge look. (Phones at the
+// table get the same section inside the ☰ menu instead.)
+function SettingsPopover() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -40,24 +40,70 @@ export function SettingsButton() {
     };
   }, [open]);
   return (
-    <div ref={box} className="fixed top-2 left-2 z-50 text-white text-[11px]">
+    <div ref={box} className="relative">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         data-testid="hlj-settings-button"
-        className="px-2 py-1 max-sm:px-3 max-sm:py-2 max-sm:text-xs rounded bg-black/70 hover:bg-black/80 backdrop-blur-sm"
+        className="hlj-corner-btn"
         title="Settings"
       >
-        ⚙ Settings
+        <span className="hlj-corner-glyph" aria-hidden>⚙</span>
+        Settings
       </button>
       {open && (
-        <div className="mt-1 p-3 rounded-md bg-zinc-900/95 border border-white/15 shadow-xl">
-          <SettingsSection />
+        <div className="hlj-panel absolute left-0" style={{ top: "calc(100% + 8px)", minWidth: 230 }} data-testid="hlj-settings">
+          <div className="hlj-panel-head">
+            <h3>Settings</h3>
+          </div>
+          <div className="hlj-panel-body flex flex-col gap-2">
+            <span className="hlj-label">Purple tone</span>
+            <ForgeThemeToggle forge />
+          </div>
         </div>
       )}
     </div>
   );
+}
+
+// The top-left corner of every Hi-Lo-Jack screen: a back arrow to the main
+// page (wherever there is one to go back to), then Settings, or whatever the
+// screen puts there instead (the phone table puts its ☰ menu button).
+// It carries the Forge palette itself, so it can sit outside the page's own
+// .hlj-forge element; the Forge stylesheet is on every screen that shows it.
+export function CornerBar({
+  onBack,
+  iconOnly = false,
+  children,
+}: {
+  onBack?: () => void;
+  iconOnly?: boolean; // phone table: just the arrow, the top bar is full
+  children?: ReactNode;
+}) {
+  const [theme] = useForgeTheme();
+  return (
+    <div className="hlj-forge hlj-bare fixed top-2 left-2 z-[60] flex items-start gap-1.5" data-theme={theme}>
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          data-testid="hlj-exit"
+          className={`hlj-corner-btn ${iconOnly ? "hlj-corner-btn--icon" : ""}`}
+          title="Back to the main page"
+          aria-label="Back to the main page"
+        >
+          <span className="hlj-corner-glyph" aria-hidden>←</span>
+          {!iconOnly && "Main page"}
+        </button>
+      )}
+      {children ?? <SettingsPopover />}
+    </div>
+  );
+}
+
+export function SettingsButton() {
+  return <CornerBar />;
 }
 
 // Back-compat name for callers that still render "the picker".
