@@ -15,7 +15,7 @@ import {
   type Sim, cardText, cloneSim, handOver, legalMasks, loBit, newSim, play, result, shuffleInPlace, suitGlyph, turnOf,
 } from "./sim";
 import { type BidView, sampleWorld, unseenCards } from "./observe";
-import { type Why, bestTrump, bidLevel, estimateSuit, mediumBid, mediumCard } from "./medium";
+import { type BidCtx, type Why, TUNE, dominatedLead, estimateSuit, mediumBid, mediumCard } from "./medium";
 
 export type HardOpts = {
   worlds: number; // imagined deals per card decision
@@ -90,9 +90,15 @@ function solve(s: Sim, team: number, alpha: number, beta: number): number {
 }
 
 export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, opts: HardOpts = HARD_DEFAULTS): number {
-  const moves = movesOf(obs, me);
+  const legal = movesOf(obs, me);
+  // On lead, drop cards that another card of the same suit beats outright
+  // (medium.ts dominatedLead): Jack from under my own Ace, Jack from Q-J.
+  const moves =
+    obs.n === 0 && TUNE.topFirst
+      ? legal.filter((c) => !dominatedLead(obs, me, c, obs.trump < 0 ? (c / 13) | 0 : obs.trump))
+      : legal;
   if (moves.length === 1) {
-    if (why) why.reason = `${cardText(moves[0])}, the only legal card`;
+    if (why) why.reason = `${cardText(moves[0])}, the only ${legal.length > 1 ? "sensible" : "legal"} card`;
     return moves[0];
   }
   const team = me & 1;
@@ -143,8 +149,9 @@ export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, op
 // Bidding by simulation
 // ---------------------------------------------------------------------------
 
-function wouldBid(hands: Int32Array, base: number): number {
-  return Math.min(4, bidLevel(bestTrump(hands, base).est));
+// The most a hand would bid by the Medium rules with the auction still open.
+function wouldBid(hands: Int32Array, base: number, ctx: BidCtx): number {
+  return mediumBid(hands, base, 1, false, false, undefined, ctx);
 }
 
 // Play a whole hand with `pitcher` leading; everyone uses the Medium rules.
@@ -201,6 +208,14 @@ export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpt
     }
   }
 
+  // What seat `j` knows when it bids, with `holder` holding the best bid (-1 nobody).
+  const ctxOf = (j: number, holder: number): BidCtx => ({
+    us: v.score[j & 1],
+    them: v.score[(j & 1) ^ 1],
+    target: v.target,
+    holder: holder < 0 ? 0 : (holder & 1) === (j & 1) ? 1 : -1,
+  });
+
   const sums = options.map(() => new Float64Array(trumps.length));
   const N = opts.bidWorlds;
   const tmp = new Int32Array(16);
@@ -216,7 +231,7 @@ export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpt
         shuffleInPlace(avail, rand);
         tmp[j * 4] = tmp[j * 4 + 1] = tmp[j * 4 + 2] = tmp[j * 4 + 3] = 0;
         for (let i = 0; i < 6; i++) tmp[j * 4 + ((avail[i] / 13) | 0)] |= 1 << avail[i] % 13;
-        const lvl = wouldBid(tmp, j * 4);
+        const lvl = wouldBid(tmp, j * 4, ctxOf(j, -1));
         if (actual === 0 ? lvl <= highBefore[k] : lvl >= actual) break;
       }
       for (let x = 0; x < 4; x++) world.hands[j * 4 + x] = tmp[j * 4 + x];
@@ -243,7 +258,7 @@ export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpt
       }
       for (const j of later) {
         const forced = j === dealer && high === 1;
-        const bj = mediumBid(world.hands, j * 4, high, forced, j === dealer);
+        const bj = mediumBid(world.hands, j * 4, high, forced, j === dealer, undefined, ctxOf(j, hSeat));
         if (bj > 0) {
           high = bj;
           hSeat = j;
