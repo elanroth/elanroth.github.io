@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Lobby, inviteLink } from "./Lobby";
+import { Lobby } from "./Lobby";
+import { StartMenu } from "./StartMenu";
+import { HLJ_HREF, lobbyLink } from "./links";
 import { useGame } from "./controller/useGame";
+import { lobbyFromUrl, useLobby } from "./controller/useLobby";
+import { carrySeats } from "./controller/carrySeats";
 import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
 import { SettingsButton, useSkin } from "./view/SkinPicker";
 import type { Action, BotLevel, Seat } from "./engine/types";
@@ -20,19 +24,22 @@ import { RevealFooter, RevealView, useHandReveal } from "./view/reveal/HandRevea
 import { useForgeTheme } from "./view/forgeTheme";
 import { useViewport } from "./view/shared/useViewport";
 
-type Mode = "practice" | "online" | "dev";
+type Mode = "menu" | "practice" | "online" | "dev";
 
 function modeFromUrl(): Mode {
-  if (typeof window === "undefined") return "practice";
+  if (typeof window === "undefined") return "menu";
   const q = new URLSearchParams(window.location.search);
   if (q.get("hjdev") === "1") return "dev";
   if (q.get("lobby") === "1") return "online";
-  return "practice";
+  // ?seed= links (a particular practice deal) predate the start screen.
+  if (q.get("solo") === "1" || q.has("seed")) return "practice";
+  return "menu";
 }
 
 // Routing:
-//   ?tab=hilojack&full=1            → practice mode (you vs 3 bots, local, default)
-//   ?tab=hilojack&full=1&lobby=1    → online lobby (Firebase)
+//   ?tab=hilojack&full=1            → start screen: Single player or Lobby
+//   ?tab=hilojack&full=1&solo=1     → single player (you vs 3 bots, on this device)
+//   ?tab=hilojack&full=1&lobby=1    → the lobby: one shared online table (Firebase)
 //   ?tab=hilojack&full=1&hjdev=1    → fixture view with phase switcher
 // Makes "Add to Home Screen" on a phone behave like an app: the icon is named
 // Hi-Lo-Jack and opens full-screen at this URL (no browser bars).
@@ -65,7 +72,8 @@ export function HiLoJackApp() {
   useHomeScreenApp();
   if (mode === "dev") return <DevApp />;
   if (mode === "online") return <OnlineApp />;
-  return <PracticeApp />;
+  if (mode === "practice") return <PracticeApp />;
+  return <StartMenu />;
 }
 
 function DevApp() {
@@ -85,30 +93,13 @@ function DevApp() {
   );
 }
 
-function roomFromUrl(): string | null {
-  if (typeof window === "undefined") return null;
-  const r = new URLSearchParams(window.location.search).get("room");
-  return r && /^[A-Z0-9]{4,8}$/i.test(r.trim()) ? r.trim().toUpperCase() : null;
-}
-
-// Keep ?room=CODE in the address bar, so a refresh (or a phone waking up and
-// reloading the tab) comes straight back to the same room and seat, and the
-// URL itself is the invite link.
-function writeRoomToUrl(room: string | null) {
-  const u = new URL(window.location.href);
-  if (room) u.searchParams.set("room", room);
-  else u.searchParams.delete("room");
-  window.history.replaceState({}, "", u.toString());
-}
-
 function OnlineApp() {
   const uid = useMemo(() => getOrCreateUid(), []);
   const [nick, setNick] = useState(() => getStoredNickname());
-  const [gameId, setGameIdState] = useState<string | null>(() => roomFromUrl());
-  const setGameId = useCallback((g: string | null) => {
-    writeRoomToUrl(g);
-    setGameIdState(g);
-  }, []);
+  // No room codes: the lobby has one table, and this is whichever game is on it now.
+  const lobbyName = useMemo(lobbyFromUrl, []);
+  const lobby = useLobby(lobbyName, uid);
+  const gameId = lobby.gameId;
   const [skin, setSkin] = useSkin();
   const [toast, setToast] = useState<string | null>(null);
 
@@ -160,10 +151,28 @@ function OnlineApp() {
       }
     }
     if (gameId) rememberSeat(gameId, null);
-    debug?.log("ui", "left the room");
+    debug?.log("ui", "left the lobby");
     await debug?.flush();
-    setGameId(null);
-  }, [gameId, localSeat, uid, game, debug, setGameId]);
+    window.location.assign(HLJ_HREF.menu);
+  }, [gameId, localSeat, uid, game, debug]);
+
+  // A new game is a fresh table that the whole lobby moves to. With
+  // keepSeats, everyone still here (and the bots) is already sitting at it.
+  const { newTable } = lobby;
+  const newGame = useCallback(
+    async (keepSeats: boolean) => {
+      const st = game.getState();
+      const online = game.online;
+      debug?.log("ui", keepSeats ? "new game, same seats" : "cleared the table");
+      await debug?.flush();
+      await newTable({
+        targetScore: st.targetScore,
+        ...(st.botLevel ? { botLevel: st.botLevel } : {}),
+        ...(keepSeats ? { seats: (id: string) => carrySeats(st, online, uid, id) } : {}),
+      });
+    },
+    [game, debug, newTable, uid],
+  );
 
   // Read-only hook for the multi-client test (scripts/hilojack-multiclient.mjs)
   // and for poking at a live game from the console. Moves still go through the UI.
@@ -174,6 +183,7 @@ function OnlineApp() {
       get state() { return g.getState(); },
       renderedState: state, // what the DOM currently shows (set after commit)
       room: gameId,
+      lobby: lobbyName,
       uid,
       localSeat,
       version: game.version,
@@ -183,7 +193,7 @@ function OnlineApp() {
       debugText: () => debug?.toText() ?? "",
       flushLog: () => debug?.flush(),
     };
-  }, [game, gameId, uid, localSeat, debug, state]);
+  }, [game, gameId, lobbyName, uid, localSeat, debug, state]);
 
   const [forgeTheme] = useForgeTheme();
   const reveal = useHandReveal(state, localSeat ?? "S");
@@ -219,7 +229,13 @@ function OnlineApp() {
   if (localSeat && state.phase.kind !== "lobby") {
     return (
       <div className="fixed inset-0 overflow-hidden">
-        <SkinView state={state} localSeat={localSeat} dispatch={act} hideHandResult={reveal.visible} />
+        <SkinView
+          state={state}
+          localSeat={localSeat}
+          dispatch={act}
+          hideHandResult={reveal.visible}
+          onNewGame={() => void newGame(true)}
+        />
         {reveal.visible && reveal.model && (
           <div className="fixed inset-0 z-[55]">
             <RevealView
@@ -235,6 +251,7 @@ function OnlineApp() {
                   autoFinish={false}
                   keyHint={false}
                   onClose={reveal.dismiss}
+                  onNewGame={() => void newGame(true)}
                   onContinue={async () => {
                     const p = game.getState().phase;
                     if (p.kind === "scoring" && !p.applied) await game.dispatch({ type: "SCORE_HAND" });
@@ -277,11 +294,11 @@ function OnlineApp() {
           logFilename={`hilojack-${gameId ?? "online"}.json`}
           panel={
             <OnlinePanel
-              gameId={gameId!}
               conn={game.conn}
               isDriver={game.isDriver}
               version={game.version}
               onLeave={leaveRoom}
+              onNewGame={() => void newGame(true)}
               midGame={state.phase.kind !== "gameOver"}
               botLevel={botSeats.size > 0 ? state.botLevel ?? DEFAULT_BOT_LEVEL : null}
               onBotLevel={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level }, { source: "user" })}
@@ -299,9 +316,10 @@ function OnlineApp() {
         nick={nick}
         setNick={setNick}
         gameId={gameId}
-        setGameId={setGameId}
+        lobbyError={lobby.error}
         game={game}
         onLeave={leaveRoom}
+        onNewTable={newGame}
       />
       <SettingsButton />
       {gameId && <LogPanel logger={game.logger} debug={debug} filename={`hilojack-${gameId}.json`} />}
@@ -310,20 +328,20 @@ function OnlineApp() {
 }
 
 function OnlinePanel({
-  gameId,
   conn,
   isDriver,
   version,
   onLeave,
+  onNewGame,
   midGame,
   botLevel,
   onBotLevel,
 }: {
-  gameId: string;
   conn: string;
   isDriver: boolean;
   version: number;
   onLeave: () => void;
+  onNewGame: () => void;
   midGame: boolean; // leaving now hands the seat to a bot, so confirm first
   botLevel: BotLevel | null; // null: no bots at the table
   onBotLevel: (level: BotLevel) => void;
@@ -336,7 +354,7 @@ function OnlinePanel({
     : "px-2 py-0.5 rounded border border-white/20 bg-white/10 hover:bg-white/25";
   return (
     <div className={`flex flex-col ${compact ? "gap-3 text-sm" : "gap-1.5 text-[11px]"}`} data-testid="hlj-online-panel">
-      <div className="text-[10px] uppercase tracking-widest opacity-70">Online · room {gameId}</div>
+      <div className="text-[10px] uppercase tracking-widest opacity-70">Online · the lobby</div>
       <div className="font-mono opacity-80">
         {conn === "online" ? "● connected" : conn === "offline" ? "○ offline" : "… connecting"} · v{version}
         {isDriver ? " · driving bots" : ""}
@@ -345,13 +363,23 @@ function OnlinePanel({
         <button
           className={btn}
           onClick={async () => {
-            if (await copyText(inviteLink(gameId))) {
+            if (await copyText(lobbyLink())) {
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             }
           }}
         >
-          {copied ? "Copied" : "Copy invite link"}
+          {copied ? "Copied" : "Copy link"}
+        </button>
+        <button
+          className={btn}
+          data-menu-close
+          onClick={() => {
+            // It restarts the game for the whole table, so never on one stray tap.
+            if (!midGame || window.confirm("Start a new game for everyone at the table? This one ends now.")) onNewGame();
+          }}
+        >
+          New game
         </button>
         <button
           className={btn}

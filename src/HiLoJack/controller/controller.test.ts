@@ -70,11 +70,17 @@ class FakeDB {
   async runTransaction(path: string, fn: (curr: any) => any) {
     const curr = this.getPath(path);
     const result = fn(curr);
-    if (result === undefined) return { committed: false };
+    if (result === undefined) return { committed: false, snapshot: this.snap(curr) };
     this.detectUndefined(result, path);
     this.setPath(path, result);
     this.fireValue(path);
-    return { committed: true };
+    return { committed: true, snapshot: this.snap(result) };
+  }
+
+  // Push ids sort in creation order, like the real ones.
+  private seq = 0;
+  newKey(): string {
+    return `-N${String(++this.seq).padStart(8, "0")}`;
   }
 
   onValue(path: string, cb: Listener): () => void {
@@ -139,7 +145,10 @@ vi.mock("firebase/database", () => ({
   ref: (_db: any, path: string) => ({ __path: path } as any),
   get: (r: any) => FAKE.get(r.__path),
   set: (r: any, v: any) => FAKE.set(r.__path, v),
-  push: (r: any, v: any) => FAKE.push(r.__path, v),
+  // push(ref) with no value only mints a key (pushActionKeyed writes it itself).
+  push: (r: any, v?: any) => (v === undefined ? { key: FAKE.newKey() } : FAKE.push(r.__path, v)),
+  child: (r: any, key: string) => ({ __path: `${r.__path}/${key}` } as any),
+  remove: (r: any) => FAKE.set(r.__path, null),
   runTransaction: (r: any, fn: any) => FAKE.runTransaction(r.__path, fn),
   onValue: (r: any, cb: Listener) => FAKE.onValue(r.__path, cb),
   onChildAdded: (r: any, cb: ChildListener) => FAKE.onChildAdded(r.__path, cb),
@@ -148,9 +157,11 @@ vi.mock("firebase/database", () => ({
 
 // import AFTER the mocks
 import {
-  claimSeat, createGame, getMeta, pushAction,
-  subscribeActions, subscribeMeta, subscribePlayers,
+  claimSeat, createGame, getMeta, openTable, pushAction,
+  subscribeActions, subscribeLobby, subscribeMeta, subscribePlayers,
+  type LobbyPointer,
 } from "./rtdb";
+import { carrySeats } from "./carrySeats";
 
 beforeEach(() => {
   FAKE = new FakeDB();
@@ -496,5 +507,94 @@ describe("subscribeMeta and subscribePlayers", () => {
     expect(received.E?.uid).toBe("u2");
     expect(received.S).toBeNull();
     expect(received.W).toBeNull();
+  });
+});
+
+// ---------- The one shared lobby ----------
+
+function foldTable(gameId: string): GameState {
+  const meta = FAKE.data.hilojack[gameId].meta;
+  let s = reducer(initialState(gameId, meta.randomSeed), { type: "SET_OPTIONS", targetScore: meta.targetScore });
+  const actions = FAKE.data.hilojack[gameId].actions ?? {};
+  for (const key of Object.keys(actions).sort()) s = reducer(s, actions[key].action);
+  return s;
+}
+
+describe("the shared lobby", () => {
+  it("the first visitor opens a table and everyone after lands at the same one", async () => {
+    let seen: LobbyPointer | null = null;
+    subscribeLobby("main", (p) => { seen = p; });
+    expect(seen).toBeNull();
+
+    const first = await openTable({ lobby: "main", hostUid: "uA", targetScore: 21, replacing: null });
+    expect(seen!.gameId).toBe(first);
+    expect((await getMeta(first))?.targetScore).toBe(21);
+
+    // A second visitor who also saw "no table yet" must not make a second one.
+    const second = await openTable({ lobby: "main", hostUid: "uB", targetScore: 21, replacing: null });
+    expect(second).toBe(first);
+    expect(seen!.gameId).toBe(first);
+    expect(Object.keys(FAKE.data.hilojack)).toEqual([first]); // the loser's table was thrown away
+  });
+
+  it("a new game moves the whole lobby to a fresh table", async () => {
+    const first = await openTable({ lobby: "main", hostUid: "uA", targetScore: 21, replacing: null });
+    let seen: LobbyPointer | null = null;
+    subscribeLobby("main", (p) => { seen = p; });
+    const next = await openTable({ lobby: "main", hostUid: "uB", targetScore: 11, replacing: first });
+    expect(next).not.toBe(first);
+    expect(seen!.gameId).toBe(next);
+    expect(seen!.by).toBe("uB");
+    expect(await getMeta(first)).toBeTruthy(); // the old game stays, for its logs
+  });
+
+  it("two people pressing New game together end up at one table", async () => {
+    const first = await openTable({ lobby: "main", hostUid: "uA", targetScore: 21, replacing: null });
+    const a = await openTable({ lobby: "main", hostUid: "uA", targetScore: 21, replacing: first });
+    const b = await openTable({ lobby: "main", hostUid: "uB", targetScore: 21, replacing: first });
+    expect(b).toBe(a);
+    expect(Object.keys(FAKE.data.hilojack).sort()).toEqual([first, a].sort());
+  });
+
+  it("lobbies with different names do not share a table", async () => {
+    const main = await openTable({ lobby: "main", hostUid: "uA", targetScore: 21, replacing: null });
+    const test = await openTable({ lobby: "e2e-1", hostUid: "uA", targetScore: 21, replacing: null });
+    expect(test).not.toBe(main);
+  });
+
+  it("seats the people who are still here, and the bots, at the new table", async () => {
+    const first = await openTable({ lobby: "main", hostUid: "uA", targetScore: 11, replacing: null });
+    // Ann and Ben are here; Cat has gone (a bot stood in for her); Alice is a real bot.
+    let old = foldTable(first);
+    old = reducer(old, { type: "JOIN_SEAT", seat: "N", uid: `bot-N-${first}`, nickname: "Alice" });
+    old = reducer(old, { type: "JOIN_SEAT", seat: "E", uid: "g-ben", nickname: "Ben" });
+    old = reducer(old, { type: "JOIN_SEAT", seat: "S", uid: "g-ann", nickname: "Ann" });
+    old = reducer(old, { type: "JOIN_SEAT", seat: "W", uid: `bot-W-${first}`, nickname: "Cat (bot)" });
+    old = reducer(old, { type: "SET_OPTIONS", botLevel: "hard" });
+
+    const next = await openTable({
+      lobby: "main",
+      hostUid: "g-ann",
+      targetScore: old.targetScore,
+      botLevel: old.botLevel,
+      replacing: first,
+      seats: (id) => carrySeats(old, new Set(["g-ben"]), "g-ann", id),
+    });
+    const s = foldTable(next);
+    expect(s.phase.kind).toBe("lobby");
+    expect(s.targetScore).toBe(11);
+    expect(s.botLevel).toBe("hard");
+    expect(s.score).toEqual({ NS: 0, EW: 0 });
+    expect(s.players.N).toEqual({ uid: `bot-N-${next}`, nickname: "Alice" }); // bot uids belong to the new game
+    expect(s.players.E).toEqual({ uid: "g-ben", nickname: "Ben" });
+    expect(s.players.S).toEqual({ uid: "g-ann", nickname: "Ann" });
+    expect(s.players.W).toBeNull(); // Cat's seat is open for whoever comes next
+  });
+
+  it("does not keep a seat for someone who has gone offline", () => {
+    let s = initialState("OLD", 1);
+    s = reducer(s, { type: "JOIN_SEAT", seat: "N", uid: "g-gone", nickname: "Gone" });
+    s = reducer(s, { type: "JOIN_SEAT", seat: "S", uid: "g-me", nickname: "Me" });
+    expect(carrySeats(s, new Set(), "g-me", "NEW")).toEqual([{ seat: "S", uid: "g-me", nickname: "Me" }]);
   });
 });

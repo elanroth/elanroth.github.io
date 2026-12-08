@@ -372,7 +372,17 @@ function PlayedTrick({ state, localSeat, short }: { state: GameState; localSeat:
   );
 }
 
-function CenterPanel({ state, localSeat, dispatch }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"] }) {
+function CenterPanel({
+  state,
+  localSeat,
+  dispatch,
+  onNewGame,
+}: {
+  state: GameState;
+  localSeat: Seat;
+  dispatch: SkinProps["dispatch"];
+  onNewGame?: () => void;
+}) {
   const p = state.phase;
   if (p.kind === "playing" && p.trump === null) {
     return (
@@ -430,6 +440,11 @@ function CenterPanel({ state, localSeat, dispatch }: { state: GameState; localSe
           <div style={{ fontFamily: "var(--mono)", fontSize: 18, marginTop: 8 }}>
             {teamShort(teamOf(localSeat), localSeat)} {state.score[teamOf(localSeat)]} – {state.score[teamOf(localSeat) === "NS" ? "EW" : "NS"]} {teamShort(teamOf(localSeat) === "NS" ? "EW" : "NS", localSeat)}
           </div>
+          {onNewGame && (
+            <button className="hlj-btn hlj-btn--solid" style={{ marginTop: 12 }} onClick={onNewGame} data-testid="hlj-new-game">
+              New game →
+            </button>
+          )}
         </div>
       </div>
     );
@@ -459,7 +474,7 @@ function CenterPanel({ state, localSeat, dispatch }: { state: GameState; localSe
 
 // ---------- main ----------
 
-export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult }: SkinProps) {
+export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult, onNewGame }: SkinProps) {
   useForgeFonts();
   const [theme] = useForgeTheme();
   const partner = partnerOf(localSeat);
@@ -566,7 +581,7 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
       <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-none" style={{ marginTop: "-4%" }}>
         <div className="pointer-events-auto">
           {!(hideHandResult && (state.phase.kind === "scoring" || state.phase.kind === "gameOver")) && (
-            <CenterPanel state={state} localSeat={localSeat} dispatch={dispatch} />
+            <CenterPanel state={state} localSeat={localSeat} dispatch={dispatch} onNewGame={onNewGame} />
           )}
         </div>
       </div>

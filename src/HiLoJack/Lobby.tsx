@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { Seat } from "./engine/types";
 import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
 import { BotLevelPicker } from "./view/BotLevelPicker";
-import { createGame, getMeta } from "./controller/rtdb";
+import { HLJ_HREF, lobbyLink } from "./links";
 import { storeNickname } from "./controller/identity";
 import type { UseGameResult } from "./controller/useGame";
 import { isBotUid } from "./controller/guard";
@@ -16,23 +16,15 @@ type Props = {
   uid: string;
   nick: string;
   setNick: (n: string) => void;
-  gameId: string | null;
-  setGameId: (g: string | null) => void;
+  gameId: string | null; // the lobby's current table (null while it is being found)
+  lobbyError: string | null;
   game: UseGameResult; // shared, owned by HiLoJackApp
   onLeave: () => void;
+  // Opens a fresh table for everyone in the lobby, keeping the seats or not.
+  onNewTable: (keepSeats: boolean) => Promise<void>;
 };
 
 const SEAT_LABEL: Record<Seat, string> = { N: "North", E: "East", S: "South", W: "West" };
-
-export function inviteLink(gameId: string): string {
-  const u = new URL(window.location.href);
-  u.search = "";
-  u.searchParams.set("tab", "hilojack");
-  u.searchParams.set("full", "1");
-  u.searchParams.set("lobby", "1");
-  u.searchParams.set("room", gameId);
-  return u.toString();
-}
 
 const input: CSSProperties = {
   width: "100%",
@@ -45,18 +37,16 @@ const input: CSSProperties = {
   fontSize: 16, // ≥16px stops iOS zooming into the field
 };
 
-// Online lobby in the Forge (purple, medium tone by default) look.
-// Stage 1: nickname + create / join.  Stage 2: seats, invite link, start.
-// Also shown mid-game to anyone in the room without a seat, so they can take
+// The lobby, in the Forge (purple, medium tone by default) look. There is one
+// table and everyone lands at it: name, seats, link, deal.
+// Also shown mid-game to anyone at the table without a seat, so they can take
 // over a bot's seat (e.g. a player coming back after their phone slept).
-export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: Props) {
+export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, onNewTable }: Props) {
   const [theme] = useForgeTheme();
   useForgeFonts();
-  const [joinCode, setJoinCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [targetScore, setTargetScore] = useState<7 | 11 | 21>(21);
 
   const players = game.state.players; // engine state is the source of truth
   const filledSeats = SEATS.filter((s) => players[s]).length;
@@ -81,24 +71,6 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
       setBusy(false);
     }
   }
-
-  const handleCreate = () =>
-    run("create", async () => {
-      if (!nick.trim()) return "Pick a nickname first";
-      const id = await createGame({ hostUid: uid, nickname: nick.trim(), targetScore });
-      setGameId(id);
-    });
-
-  const handleJoin = () =>
-    run("join", async () => {
-      // Accept the invite link itself too (people paste what they were sent).
-      const code = (joinCode.match(/[?&]room=([A-Z0-9]+)/i)?.[1] ?? joinCode).trim().toUpperCase();
-      if (!nick.trim()) return "Pick a nickname first";
-      if (!code) return "Enter the room code";
-      const m = await getMeta(code);
-      if (!m) return `No game with code ${code}`;
-      setGameId(code);
-    });
 
   const takeSeat = (seat: Seat) =>
     run("take seat", async () => {
@@ -164,11 +136,29 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
     });
 
   const copyInvite = async () => {
-    if (!gameId) return;
-    const link = inviteLink(gameId);
-    if (await copyText(link)) setNote("Invite link copied");
+    const link = lobbyLink();
+    if (await copyText(link)) setNote("Link copied");
     else setNote(link);
     setTimeout(() => setNote(null), 4000);
+  };
+
+  const setTarget = (targetScore: 7 | 11 | 21) =>
+    run("set target", async () => {
+      const r = await game.dispatch({ type: "SET_OPTIONS", targetScore });
+      if (!r.ok) return r.reason;
+    });
+
+  const newTable = (keepSeats: boolean) => run("new table", () => onNewTable(keepSeats));
+
+  // Clearing the table takes the seats (and any game in progress) away from
+  // the people at it, so ask first whenever someone else is sitting there.
+  const clearTable = () => {
+    const others = SEATS.map((s) => players[s]).filter((p) => p && !isBotUid(p.uid) && p.uid !== uid);
+    const names = others.map((p) => p!.nickname).join(", ");
+    const question = inLobbyPhase
+      ? `Clear the table? ${names} will have to sit down again.`
+      : `End the game in progress (${names}) and open a fresh table?`;
+    if (others.length === 0 || window.confirm(question)) void newTable(false);
   };
 
   const shell = (body: React.ReactNode) => (
@@ -195,95 +185,55 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
     </span>
   );
 
-  // ---------- Stage 1: no room yet ----------
-  if (!gameId) {
+  const backToMenu = (
+    <a href={HLJ_HREF.menu} className="text-sm underline self-start" style={{ color: "var(--label)" }}>
+      ← Menu
+    </a>
+  );
+
+  // ---------- finding the lobby's table ----------
+  if (!gameId || !game.metaLoaded) {
     return shell(
       <>
         <div className="hlj-panel">
           <div className="hlj-panel-head">
-            <h3>Hi-Lo-Jack online</h3>
+            <h3>The lobby</h3>
+            {connBadge}
           </div>
-          <div className="hlj-panel-body flex flex-col gap-4">
-            <p style={{ fontFamily: "var(--serif)", fontSize: 15, margin: 0 }}>
-              Four seats, two teams. Make a room and send the link, or join with a code. Empty seats can be bots.
+          <div className="hlj-panel-body flex flex-col gap-3">
+            <p style={{ fontFamily: "var(--serif)", fontSize: 15, margin: 0 }} data-testid="hlj-lobby-opening">
+              {game.conn === "offline" ? "Can't reach the game server. Check your connection." : "Finding the table…"}
             </p>
-            <label className="block">
-              <span className="hlj-label">Your name</span>
-              <input
-                value={nick}
-                onChange={(e) => setNick(e.target.value)}
-                style={{ ...input, marginTop: 6 }}
-                maxLength={16}
-                data-testid="hlj-nick"
-                autoComplete="nickname"
-              />
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="flex flex-col gap-2">
-                <span className="hlj-label">New room</span>
-                <label className="text-sm flex items-center gap-2">
-                  Play to
-                  <select
-                    value={targetScore}
-                    onChange={(e) => setTargetScore(Number(e.target.value) as 7 | 11 | 21)}
-                    style={{ ...input, width: "auto", padding: "4px 8px" }}
-                  >
-                    <option value={7}>7</option>
-                    <option value={11}>11</option>
-                    <option value={21}>21</option>
-                  </select>
-                </label>
-                <button className="hlj-btn hlj-btn--solid" onClick={handleCreate} disabled={busy} data-testid="hlj-create">
-                  {busy ? "…" : "Create room"}
-                </button>
-              </div>
-              <div className="flex flex-col gap-2">
-                <span className="hlj-label">Join a room</span>
-                <input
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !busy) handleJoin();
-                  }}
-                  placeholder="CODE"
-                  style={{ ...input, padding: "4px 10px", textTransform: "uppercase", fontFamily: "var(--mono)" }}
-                  maxLength={300}
-                  data-testid="hlj-join-code"
-                  autoCapitalize="characters"
-                />
-                <button className="hlj-btn" onClick={handleJoin} disabled={busy} data-testid="hlj-join">
-                  {busy ? "…" : "Join"}
-                </button>
-              </div>
-            </div>
-            {err && <div style={{ color: "var(--accent-warm)", fontSize: 14 }}>{err}</div>}
+            {lobbyError && <div style={{ color: "var(--accent-warm)", fontSize: 14 }}>{lobbyError}</div>}
           </div>
         </div>
-        <a href="?tab=hilojack&full=1" className="text-sm underline self-start" style={{ color: "var(--label)" }}>
-          ← Practice vs bots
-        </a>
+        {backToMenu}
       </>,
     );
   }
 
-  // ---------- room code that does not exist ----------
-  if (game.metaLoaded && !game.meta) {
+  // ---------- the table's data is gone (deleted by hand) ----------
+  if (!game.meta) {
     return shell(
-      <div className="hlj-panel">
-        <div className="hlj-panel-head">
-          <h3>Room {gameId}</h3>
+      <>
+        <div className="hlj-panel">
+          <div className="hlj-panel-head">
+            <h3>The lobby</h3>
+          </div>
+          <div className="hlj-panel-body flex flex-col gap-3">
+            <p style={{ margin: 0 }}>The table that was here is gone.</p>
+            <button className="hlj-btn hlj-btn--solid self-start" onClick={() => newTable(false)} disabled={busy}>
+              Open a fresh table
+            </button>
+            {err && <div style={{ color: "var(--accent-warm)", fontSize: 14 }}>{err}</div>}
+          </div>
         </div>
-        <div className="hlj-panel-body flex flex-col gap-3">
-          <p style={{ margin: 0 }}>There is no game with code {gameId}. It may have been mistyped or deleted.</p>
-          <button className="hlj-btn hlj-btn--solid self-start" onClick={() => setGameId(null)}>
-            Back
-          </button>
-        </div>
-      </div>,
+        {backToMenu}
+      </>,
     );
   }
 
-  // ---------- Stage 2: in a room, not at the table ----------
+  // ---------- at the lobby's table, not (yet) playing ----------
   // A finished game has nothing to take over: say so instead.
   const finished = game.state.phase.kind === "gameOver";
   const inProgress = !inLobbyPhase && !finished;
@@ -291,22 +241,43 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
     <>
       <div className="hlj-panel">
         <div className="hlj-panel-head">
-          <h3>
-            Room <span style={{ fontFamily: "var(--mono)", letterSpacing: ".1em" }} data-testid="hlj-room-code">{gameId}</span>
-          </h3>
-          {connBadge}
+          <h3>The lobby</h3>
+          <span className="hlj-count" data-testid="hlj-here" title="People with the lobby open right now">
+            {game.online.size} here
+          </span>
         </div>
         <div className="hlj-panel-body flex flex-col gap-3">
+          <p style={{ fontFamily: "var(--serif)", fontSize: 15, margin: 0 }}>
+            One table for everyone. Four seats, two teams; empty seats can be bots.
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <button className="hlj-btn" onClick={copyInvite} data-testid="hlj-copy-invite">
-              Copy invite link
+              Copy link
             </button>
-            <button className="hlj-btn" onClick={onLeave}>
-              Leave room
+            <button className="hlj-btn" onClick={onLeave} data-testid="hlj-leave">
+              Leave
             </button>
-            <span className="text-sm" style={{ color: "var(--muted)" }}>
-              Play to {game.meta?.targetScore ?? 21}
-            </span>
+            {inLobbyPhase ? (
+              <label className="text-sm flex items-center gap-2" style={{ color: "var(--muted)" }}>
+                Play to
+                <select
+                  value={game.state.targetScore}
+                  onChange={(e) => setTarget(Number(e.target.value) as 7 | 11 | 21)}
+                  disabled={busy}
+                  style={{ ...input, width: "auto", padding: "4px 8px" }}
+                  data-testid="hlj-target"
+                >
+                  <option value={7}>7</option>
+                  <option value={11}>11</option>
+                  <option value={21}>21</option>
+                </select>
+              </label>
+            ) : (
+              <span className="text-sm" style={{ color: "var(--muted)" }}>
+                Play to {game.state.targetScore}
+              </span>
+            )}
+            {connBadge}
           </div>
           <BotLevelPicker
             variant="lobby"
@@ -327,12 +298,12 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
           )}
           {inProgress && !localSeat && (
             <p className="text-sm" style={{ margin: 0 }}>
-              This game has started. Take over a bot's seat to play.
+              A game is being played. Take over a bot's seat to join in, or wait for the next one.
             </p>
           )}
           {finished && (
             <p className="text-sm" style={{ margin: 0 }} data-testid="hlj-lobby-finished">
-              This game is over. Leave the room to start a new one.
+              That game is over.
             </p>
           )}
         </div>
@@ -419,12 +390,29 @@ export function Lobby({ uid, nick, setNick, gameId, setGameId, game, onLeave }: 
           )}
         </div>
       )}
+      {finished && (
+        <button className="hlj-btn hlj-btn--solid" onClick={() => newTable(true)} disabled={busy} data-testid="hlj-new-game">
+          New game →
+        </button>
+      )}
       {inProgress && (
         <div className="text-xs text-center" style={{ color: "var(--muted)" }}>
           A player who is offline on their turn for {OFFLINE_GRACE_MS / 1000}s is covered by a bot; they get their seat back when they return.
         </div>
       )}
       {err && <div style={{ color: "var(--accent-warm)", fontSize: 14 }} data-testid="hlj-lobby-error">{err}</div>}
+      {/* Seats left behind by people who have gone, or a game nobody is finishing. */}
+      {!finished && filledSeats > 0 && (
+        <button
+          className="text-sm underline self-center"
+          style={{ color: "var(--muted)", background: "none", border: 0, cursor: "pointer" }}
+          onClick={clearTable}
+          disabled={busy}
+          data-testid="hlj-clear-table"
+        >
+          {inProgress ? "End this game and clear the table" : "Clear the table"}
+        </button>
+      )}
     </>,
   );
 }
