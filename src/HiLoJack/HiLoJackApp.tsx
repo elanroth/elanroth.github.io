@@ -292,12 +292,16 @@ function OnlineApp() {
           logger={game.logger}
           debug={debug}
           logFilename={`hilojack-${gameId ?? "online"}.json`}
+          onExit={() => {
+            // One stray tap shouldn't hand your seat away mid-game.
+            const midGame = state.phase.kind !== "gameOver";
+            if (!midGame || window.confirm("Leave this game? A bot will play your seat until you come back.")) void leaveRoom();
+          }}
           panel={
             <OnlinePanel
               conn={game.conn}
               isDriver={game.isDriver}
               version={game.version}
-              onLeave={leaveRoom}
               onNewGame={() => void newGame(true)}
               midGame={state.phase.kind !== "gameOver"}
               botLevel={botSeats.size > 0 ? state.botLevel ?? DEFAULT_BOT_LEVEL : null}
@@ -331,7 +335,6 @@ function OnlinePanel({
   conn,
   isDriver,
   version,
-  onLeave,
   onNewGame,
   midGame,
   botLevel,
@@ -340,9 +343,8 @@ function OnlinePanel({
   conn: string;
   isDriver: boolean;
   version: number;
-  onLeave: () => void;
   onNewGame: () => void;
-  midGame: boolean; // leaving now hands the seat to a bot, so confirm first
+  midGame: boolean; // a new game ends this one for the whole table, so confirm first
   botLevel: BotLevel | null; // null: no bots at the table
   onBotLevel: (level: BotLevel) => void;
 }) {
@@ -380,15 +382,6 @@ function OnlinePanel({
           }}
         >
           New game
-        </button>
-        <button
-          className={btn}
-          onClick={() => {
-            // One stray tap in the menu shouldn't hand your seat away mid-game.
-            if (!midGame || window.confirm("Leave this game? A bot will play your seat until you come back.")) onLeave();
-          }}
-        >
-          Leave game
         </button>
       </div>
       {botLevel && <BotLevelPicker value={botLevel} onChange={onBotLevel} large={compact} />}

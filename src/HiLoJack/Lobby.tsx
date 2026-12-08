@@ -255,7 +255,7 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
               Copy link
             </button>
             <button className="hlj-btn" onClick={onLeave} data-testid="hlj-leave">
-              Leave
+              ← Menu
             </button>
             {inLobbyPhase ? (
               <label className="text-sm flex items-center gap-2" style={{ color: "var(--muted)" }}>

@@ -99,6 +99,7 @@ export function PracticeApp() {
         setSkin={setSkin}
         logger={game.logger}
         logFilename={`hilojack-practice-${game.seed}.json`}
+        onExit={() => window.location.assign(HLJ_HREF.menu)}
         panel={
           <>
         <div className="text-[10px] uppercase tracking-widest opacity-70">
@@ -129,14 +130,9 @@ export function PracticeApp() {
         {!game.autoFinish && !compact && (
           <div className="text-[10px] opacity-60">Space / Enter: next trick or hand</div>
         )}
-        <div className={`flex gap-3 ${small}`}>
-          <a href={HLJ_HREF.menu} className="underline opacity-80 hover:opacity-100">
-            ← Menu
-          </a>
-          <a href={HLJ_HREF.lobby} className="underline opacity-80 hover:opacity-100">
-            Lobby →
-          </a>
-        </div>
+        <a href={HLJ_HREF.lobby} className={`${small} underline opacity-80 hover:opacity-100`}>
+          Lobby →
+        </a>
           </>
         }
       />
