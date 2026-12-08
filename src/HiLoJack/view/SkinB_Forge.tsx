@@ -13,7 +13,7 @@ import { BidPanel } from "./shared/BidPanel";
 import { ScoreBoard } from "./shared/ScoreBoard";
 import { LastTrickButton } from "./shared/LastTrickButton";
 import { relPos, rotationFor } from "./shared/orientation";
-import type { SkinProps } from "./shared/SkinProps";
+import type { Hints, SkinProps } from "./shared/SkinProps";
 import { displayName, initialOf, teamMembers, teamShort } from "./shared/names";
 import { useForgeTheme } from "./forgeTheme";
 import { handStep, useViewport, type Viewport, CORNER_SCORE_LEFT, cornerMode } from "./shared/useViewport";
@@ -110,6 +110,17 @@ export const FORGE_CSS = `
 .hlj-forge .hlj-btn--solid { background: var(--btn-solid-bg); color: var(--btn-solid-fg); }
 .hlj-forge .hlj-btn--solid:hover:not(:disabled) { background: var(--btn-solid-hover); }
 .hlj-forge .hlj-btn:disabled { opacity: .4; cursor: not-allowed; }
+.hlj-forge .hlj-hint {
+  position: absolute; left: 50%; top: -9px; transform: translateX(-50%); z-index: 2; pointer-events: none;
+  font-family: var(--mono); font-size: 10px; font-weight: 700; line-height: 1; white-space: nowrap;
+  padding: 3px 6px; border-radius: 999px; border: 1.5px solid #0d0d0d; color: #0d0d0d; background: #fde68a;
+}
+.hlj-forge .hlj-hint--best { background: #86efac; }
+.hlj-forge .hlj-hint--worse { background: #fda4af; }
+.hlj-forge .hlj-bid-hint { font-family: var(--mono); font-size: 11px; font-weight: 700; text-align: center; margin-top: 3px; color: var(--muted); }
+.hlj-forge .hlj-bid-hint--best { color: #15803d; }
+.hlj-forge .hlj-bid-hint--worse { color: var(--accent-warm); }
+.hlj-forge[data-theme="dark"] .hlj-bid-hint--best { color: #86efac; }
 .hlj-forge .hlj-forge-card--click:hover { transform: translateY(-8px); }
 .hlj-forge .hlj-seat {
   display: inline-flex; align-items: center; gap: 8px; background: var(--surface); border: 2px solid var(--ink);
@@ -313,7 +324,7 @@ function SideHand({ count, side, compact }: { count: number; side: "left" | "rig
   );
 }
 
-function LocalHand({ state, localSeat, dispatch, vp }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"]; vp: Viewport }) {
+function LocalHand({ state, localSeat, dispatch, vp, hints }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"]; vp: Viewport; hints?: Hints }) {
   const raw = state.hands[localSeat] ?? [];
   // Large cards overlap as much as needed to fit a phone's width; a landscape
   // phone has no height to spare, so it gets medium cards.
@@ -344,8 +355,16 @@ function LocalHand({ state, localSeat, dispatch, vp }: { state: GameState; local
               transform: `translateY(${Math.abs(off) * 4}px) rotate(${off * deg}deg)`,
               transformOrigin: "50% 120%",
               zIndex: i,
+              position: "relative",
             }}
           >
+            {/* The solver's note on this card. It sits on the card's top edge:
+                above it, a fanned neighbour would cover it. */}
+            {playable && hints?.cards?.[cardKey(card)] && (
+              <div className={`hlj-hint hlj-hint--${hints.cards[cardKey(card)].tone}`} data-testid={`hlj-hint-${card.rank}${card.suit}`}>
+                {hints.cards[cardKey(card)].text}
+              </div>
+            )}
             <CardFace
               variant="forge"
               size={size}
@@ -487,7 +506,7 @@ function CenterPanel({
 
 // ---------- main ----------
 
-export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult, onNewGame }: SkinProps) {
+export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult, onNewGame, hints }: SkinProps) {
   useForgeFonts();
   const [theme] = useForgeTheme();
   const partner = partnerOf(localSeat);
@@ -606,9 +625,9 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         style={{ bottom: compact ? "calc(8px + env(safe-area-inset-bottom, 0px))" : 16 }}
       >
         {state.phase.kind === "bidding" && (
-          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" compact={compact} />
+          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" compact={compact} hints={hints ? hints.bids ?? {} : undefined} />
         )}
-        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} />
+        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} hints={hints} />
         <SeatTag state={state} seat={localSeat} localSeat={localSeat} active={active === localSeat} />
       </div>
     </div>

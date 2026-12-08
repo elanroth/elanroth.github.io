@@ -1,5 +1,6 @@
 import type { Action, Bid, GameState, Seat } from "../../engine/types";
 import { displayName } from "./names";
+import type { Hint } from "./SkinProps";
 
 export function BidPanel({
   state,
@@ -7,6 +8,7 @@ export function BidPanel({
   dispatch,
   variant = "classic",
   compact = false,
+  hints,
 }: {
   state: GameState;
   localSeat: Seat;
@@ -14,6 +16,9 @@ export function BidPanel({
   variant?: "classic" | "forge";
   // Phone layout: touch-sized bid buttons.
   compact?: boolean;
+  // The solver's value for each bid ("pass", "2".."5"), shown under its button.
+  // An empty object keeps the row's space while the solver is still thinking.
+  hints?: Record<string, Hint>;
 }) {
   if (state.phase.kind !== "bidding") return null;
   const turn = state.phase.turn;
@@ -56,17 +61,24 @@ export function BidPanel({
               const isPass = b === "pass";
               const tooLow = !isPass && (b as number) <= high;
               const disabled = !isMyTurn || tooLow || (isPass && isDealerStuck);
+              const hint = disabled ? undefined : hints?.[String(b)];
               return (
-                <button
-                  key={String(b)}
-                  disabled={disabled}
-                  onClick={() => dispatch({ type: "BID", seat: localSeat, bid: b })}
-                  data-testid={`hlj-bid-${b}`}
-                  className={`hlj-btn ${isPass ? "" : "hlj-btn--solid"}`}
-                  style={{ fontFamily: isPass ? undefined : "var(--mono)", minWidth: isPass ? 64 : 40 }}
-                >
-                  {isPass ? "Pass" : `${b}`}
-                </button>
+                <div key={String(b)}>
+                  <button
+                    disabled={disabled}
+                    onClick={() => dispatch({ type: "BID", seat: localSeat, bid: b })}
+                    data-testid={`hlj-bid-${b}`}
+                    className={`hlj-btn ${isPass ? "" : "hlj-btn--solid"}`}
+                    style={{ fontFamily: isPass ? undefined : "var(--mono)", minWidth: isPass ? 64 : 40 }}
+                  >
+                    {isPass ? "Pass" : `${b}`}
+                  </button>
+                  {hints && (
+                    <div className={`hlj-bid-hint ${hint ? `hlj-bid-hint--${hint.tone}` : ""}`} data-testid={`hlj-bid-hint-${b}`}>
+                      {hint ? hint.text : "\u00a0"}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
