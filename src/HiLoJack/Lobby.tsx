@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { Seat } from "./engine/types";
 import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
 import { BotLevelPicker } from "./view/BotLevelPicker";
-import { HLJ_HREF, lobbyLink } from "./links";
+import { lobbyLink } from "./links";
 import { storeNickname } from "./controller/identity";
 import type { UseGameResult } from "./controller/useGame";
 import { isBotUid } from "./controller/guard";
@@ -19,7 +19,6 @@ type Props = {
   gameId: string | null; // the lobby's current table (null while it is being found)
   lobbyError: string | null;
   game: UseGameResult; // shared, owned by HiLoJackApp
-  onLeave: () => void;
   // Opens a fresh table for everyone in the lobby, keeping the seats or not.
   onNewTable: (keepSeats: boolean) => Promise<void>;
 };
@@ -41,7 +40,7 @@ const input: CSSProperties = {
 // table and everyone lands at it: name, seats, link, deal.
 // Also shown mid-game to anyone at the table without a seat, so they can take
 // over a bot's seat (e.g. a player coming back after their phone slept).
-export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, onNewTable }: Props) {
+export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onNewTable }: Props) {
   const [theme] = useForgeTheme();
   useForgeFonts();
   const [busy, setBusy] = useState(false);
@@ -166,7 +165,7 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
       <style>{FORGE_CSS}</style>
       {/* Touch-sized buttons on phones (the table does the same via .hlj-compact). */}
       <style>{`@media (max-width: 639px) { .hlj-forge[data-testid="hlj-lobby"] .hlj-btn { padding: 11px 15px; font-size: 12px; } }`}</style>
-      {/* pt-12 keeps the card clear of the Settings button in the top-left corner,
+      {/* pt-12 keeps the card clear of the back arrow and Settings in the top-left corner,
           pb-16 the last line clear of the Log button in the bottom-right one */}
       <div className="min-h-full flex items-center justify-center px-3 pb-16 pt-12 sm:p-12">
         <div className="w-full max-w-lg flex flex-col gap-4">{body}</div>
@@ -185,12 +184,6 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
     </span>
   );
 
-  const backToMenu = (
-    <a href={HLJ_HREF.menu} className="text-sm underline self-start" style={{ color: "var(--label)" }}>
-      ← Menu
-    </a>
-  );
-
   // ---------- finding the lobby's table ----------
   if (!gameId || !game.metaLoaded) {
     return shell(
@@ -207,7 +200,6 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
             {lobbyError && <div style={{ color: "var(--accent-warm)", fontSize: 14 }}>{lobbyError}</div>}
           </div>
         </div>
-        {backToMenu}
       </>,
     );
   }
@@ -228,7 +220,6 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
             {err && <div style={{ color: "var(--accent-warm)", fontSize: 14 }}>{err}</div>}
           </div>
         </div>
-        {backToMenu}
       </>,
     );
   }
@@ -253,9 +244,6 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onLeave, o
           <div className="flex flex-wrap items-center gap-2">
             <button className="hlj-btn" onClick={copyInvite} data-testid="hlj-copy-invite">
               Copy link
-            </button>
-            <button className="hlj-btn" onClick={onLeave} data-testid="hlj-leave">
-              ← Menu
             </button>
             {inLobbyPhase ? (
               <label className="text-sm flex items-center gap-2" style={{ color: "var(--muted)" }}>

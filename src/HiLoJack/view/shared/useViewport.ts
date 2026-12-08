@@ -7,6 +7,21 @@ export type Viewport = { w: number; h: number; compact: boolean; short: boolean 
 
 export const COMPACT_MAX_W = 1000;
 
+// What the phone table's top-left corner holds, which decides where the score
+// starts (GameChrome draws the buttons, the skin leaves room for them):
+//   "labels"    ← Main page, ☰      wide enough for the words
+//   "icons"     ←, ☰                a phone
+//   "menu"      ☰                   a very narrow phone: the arrow would push
+//                                   the trump suit under "Last"; the way back
+//                                   is the first button inside ☰ there
+export type CornerMode = "labels" | "icons" | "menu";
+export function cornerMode(w: number): CornerMode {
+  return w >= 600 ? "labels" : w >= 350 ? "icons" : "menu";
+}
+// Left edge of the score in the phone top bar, per corner mode (measured
+// button widths + 8px page margin + gaps).
+export const CORNER_SCORE_LEFT: Record<CornerMode, number> = { labels: 178, icons: 88, menu: 50 };
+
 function read(): Viewport {
   if (typeof window === "undefined") return { w: 1280, h: 800, compact: false, short: false };
   const w = window.innerWidth;

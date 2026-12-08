@@ -44,6 +44,39 @@ function saveStored(s: Stored) {
   }
 }
 
+// What the main page needs to know about the single-player game left on this
+// device, to offer "Resume game" next to "Start new game".
+export type SavedPractice = { us: number; them: number; target: number; hand: number };
+
+// null when there is nothing worth resuming: no saved game, a finished one, or
+// one where you have not made a move yet.
+export function savedPractice(): SavedPractice | null {
+  const stored = loadStored();
+  if (!stored) return null;
+  try {
+    const st = replayPractice(stored.seed, stored.events);
+    if (st.phase.kind === "gameOver") return null;
+    const youMoved = stored.events.some(
+      (e) => "action" in e && (e.action.type === "BID" || e.action.type === "PLAY_CARD") && e.action.seat === HUMAN_SEAT,
+    );
+    if (!youMoved && st.handsPlayed === 0) return null;
+    const between = st.phase.kind === "scoring" && st.phase.applied;
+    return { us: st.score.NS, them: st.score.EW, target: st.targetScore, hand: st.handsPlayed + (between ? 0 : 1) };
+  } catch {
+    return null;
+  }
+}
+
+// "Start new game" from the main page: forget the saved game, so single
+// player deals a fresh one when it opens.
+export function clearSavedPractice() {
+  try {
+    localStorage.removeItem(STATE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 function setUrlSeed(seed: number) {
   try {
     const url = new URL(window.location.href);

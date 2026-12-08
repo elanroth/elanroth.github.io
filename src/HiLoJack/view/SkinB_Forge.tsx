@@ -16,7 +16,7 @@ import { relPos, rotationFor } from "./shared/orientation";
 import type { SkinProps } from "./shared/SkinProps";
 import { displayName, initialOf, teamMembers, teamShort } from "./shared/names";
 import { useForgeTheme } from "./forgeTheme";
-import { handStep, useViewport, type Viewport } from "./shared/useViewport";
+import { handStep, useViewport, type Viewport, CORNER_SCORE_LEFT, cornerMode } from "./shared/useViewport";
 
 const SUIT_GLYPH: Record<Suit, string> = { C: "♣", D: "♦", H: "♥", S: "♠" };
 const FONT_HREF =
@@ -145,6 +145,19 @@ export const FORGE_CSS = `
 .hlj-forge.hlj-compact .hlj-trump { padding: 0 10px; height: 36px; gap: 5px; font-size: 9px; letter-spacing: .12em; box-shadow: 2px 2px 0 var(--ink); }
 .hlj-forge.hlj-compact .hlj-panel-body { padding: 10px 12px; }
 @media (hover: none) { .hlj-forge .hlj-forge-card--click:hover { transform: none; } }
+/* Corner buttons (back arrow, Settings, phone menu): the same ink-bordered pills as the seat tags. */
+.hlj-forge .hlj-corner-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  font-family: var(--sans); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
+  line-height: 1; white-space: nowrap; cursor: pointer;
+  color: var(--label); background: var(--surface); border: 2px solid var(--ink); border-radius: 999px;
+  box-shadow: 2px 2px 0 var(--hard); transition: background .12s;
+}
+.hlj-forge .hlj-corner-btn:hover { background: var(--surface-head); }
+.hlj-forge .hlj-corner-btn:active { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--hard); }
+.hlj-forge .hlj-corner-btn .hlj-corner-glyph { font-size: 15px; letter-spacing: 0; }
+.hlj-forge .hlj-corner-btn--icon { width: 34px; height: 34px; padding: 0; justify-content: center; }
+.hlj-forge .hlj-corner-btn--icon .hlj-corner-glyph { font-size: 17px; }
 /* Forge palette without the page background (used by overlays such as the hand reveal). */
 .hlj-forge.hlj-bare { background: transparent; background-image: none; }
 @keyframes hljForgeIn { from { opacity: 0; transform: scale(.92); } to { opacity: 1; transform: scale(1); } }
@@ -501,29 +514,30 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
       <div className="hlj-felt absolute pointer-events-none" style={compact ? { left: "5%", right: "5%", top: "21%", bottom: "27%" } : { left: "14%", right: "14%", top: "20%", bottom: "24%" }} />
 
       {/* top-left: score + trump (offset below the fixed SkinPicker) */}
-      {/* Phone: one top bar — menu button (GameChrome), score, trump, last trick. */}
+      {/* Phone: one top bar — back and menu buttons (GameChrome), score, trump, last trick. */}
       <div
         className="absolute z-30"
         style={
           compact
-            ? { top: 8, left: 52, display: "flex", gap: 8, alignItems: "center" }
+            ? { top: 8, left: CORNER_SCORE_LEFT[cornerMode(vp.w)], display: "flex", gap: 6, alignItems: "center" }
             : { top: 52, left: 16, display: "flex", flexDirection: "column", gap: 12, alignItems: "flex-start" }
         }
       >
         <ScoreBoard state={state} localSeat={localSeat} variant="forge" compact={compact} />
-        {/* Under ~400px the phone top bar (menu, score, trump, last trick) is
-            wider than the screen and "Last trick" covered the trump suit:
-            there the chip drops the word and keeps the (orange) suit. */}
+        {/* On a narrow phone the top bar (back, menu, score, trump, last trick)
+            is wider than the screen and "Last trick" covered the trump suit:
+            there the chip drops the word and keeps the (orange) suit, and
+            under 400px "Last trick" shortens to "Last". */}
         {trump && (
           <div className="hlj-trump" title="Trump" aria-label={`Trump ${SUIT_GLYPH[trump]}`}>
-            {compact && vp.w < 400 ? null : "Trump "}
+            {compact && vp.w < 480 ? null : "Trump "}
             <b>{SUIT_GLYPH[trump]}</b>
           </div>
         )}
       </div>
 
       <div className="absolute z-30" style={compact ? { top: 8, right: 10 } : { top: 16, right: 16 }}>
-        <LastTrickButton state={state} localSeat={localSeat} variant="forge" compact={compact} short={compact && vp.w < 360} />
+        <LastTrickButton state={state} localSeat={localSeat} variant="forge" compact={compact} short={compact && vp.w < 400} />
       </div>
 
       {devPhaseSwitcher}
