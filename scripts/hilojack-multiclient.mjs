@@ -148,6 +148,11 @@ function turnOf(phase) {
   const cards = await pg.locator("[data-testid^='hlj-card-']").count();
   if (!ok || !/solo=1/.test(pg.url()) || errs.length) fail(`single player: table visible=${ok}, url ${pg.url()}, cards ${cards}, errors: ${errs.slice(0, 2).join(" | ")}`);
   else say("single player renders cleanly");
+  // The back arrow (top-left) returns to the main page.
+  await pg.getByTestId("hlj-exit").click().catch(() => {});
+  const back = await pg.getByTestId("hlj-menu-solo").waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false);
+  if (!back) fail(`single player: the back arrow did not return to the main page (url ${pg.url()})`);
+  else say("back arrow returns to the main page");
   await ctx.close();
 }
 
