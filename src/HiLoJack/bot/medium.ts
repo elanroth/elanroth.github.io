@@ -27,14 +27,18 @@ export const TUNE = {
   stripPartner: 0.2, // leading trump when only partner can have any
   ruffBase: 0.3, // how readily an opponent spends a trump on a trick ...
   ruffPerPoint: 1.2, // ... rising with what the trick is worth
-  // Bidding: expected points needed to bid 2 / 3 / 4 / 5.
-  bid2: 1.5,
-  bid3: 2.2,
-  bid4: 3.3,
-  bid5: 3.95,
-  // 1: with bidders still to come, bid what the hand is worth; 0: always bid the minimum.
-  jump: 1,
+  // Bidding (mediumBid): pitching at a level must be worth more, in points
+  // per hand, than what passing is expected to bring.
+  passNone: 0.0, // nobody has bid yet
+  passOpp: 0.0, // an opponent holds the bid
+  passPartner: 1.2, // partner holds the bid
+  jumpMake: 0.7, // bid above the minimum only if this likely to make it ...
+  jumpEdge: 1.0, // ... and still this much better than passing
+  jumpMake4: 0.9, // a jump to 4 only if nearly sure: a 3 is rarely overcalled
+  goOut: 3, // extra for a bid that can win the game (only the pitching side can)
+  block: 1.5, // extra for keeping the pitch from opponents who could go out
   jackPatience: 1, // 1: don't cash a Jack that a higher trump may still catch
+  topFirst: 1, // 1: never offer a lead that another card of the suit beats (see dominatedLead)
 };
 
 const scratchLegal = new Int32Array(4);
@@ -50,14 +54,45 @@ function below(rank: number): number {
 
 export type Why = { reason: string };
 
+// Leads that are never offered, because another card of the same suit does the
+// same job at least as well:
+//  1. From under my own winner: I hold the top card left in the suit, yet this
+//     card can still be beaten by one I can't see. Ace-then-Jack never leaves
+//     the Jack worse off than Jack-then-Ace (the Ace may drop a lone King or
+//     Queen and shows who is out of the suit).
+//  2. The wrong one of touching cards. Cards with nothing unseen between them
+//     win or lose the same tricks, so lead the one that risks least: not the
+//     Jack of trump (a whole point), then not a ten, then the highest (Q from
+//     Q-J, K from K-Q-J, A from A-K).
+// `trump` is the trump suit; on the opening lead pass the card's own suit.
+export function dominatedLead(s: Sim, me: number, card: number, trump: number): boolean {
+  const suit = (card / 13) | 0;
+  const r = card % 13;
+  const mine = s.hands[me * 4 + suit];
+  const out = ALL13 & ~s.played[suit] & ~mine;
+  if ((out & above(hiBit(mine))) === 0 && (out & above(r)) !== 0) return true;
+  const risk = (rank: number) => (rank === R_JACK && suit === trump ? 2 : rank === R_TEN ? 1 : 0);
+  let m = mine & ~(1 << r);
+  while (m) {
+    const d = loBit(m);
+    m &= m - 1;
+    const between = d > r ? above(r) & below(d) : above(d) & below(r);
+    if (out & between) continue; // not touching
+    if (risk(d) < risk(r) || (risk(d) === risk(r) && d > r)) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // Bidding
 // ---------------------------------------------------------------------------
 
-// Expected points for the pitching side if `suit` is trump, judged from one
-// hand alone. Of the 46 cards I can't see, 12 are with the opponents, 6 with
-// partner and 28 are not in play at all — which is why a King is High most of
-// the time and the Jack is often not even dealt.
+// A quick rule-of-thumb count of expected points for the pitching side if
+// `suit` is trump. It runs about half a point low (measured), so bids no
+// longer use it; the Hard bot still uses it to shortlist trump suits.
+// Of the 46 cards I can't see, 12 are with the opponents, 6 with partner and
+// 28 are not in play at all — which is why a King is High most of the time
+// and the Jack is often not even dealt.
 export function estimateSuit(hands: ArrayLike<number>, base: number, suit: number): number {
   const m = hands[base + suit];
   if (!m) return 0;
@@ -102,28 +137,145 @@ export function estimateSuit(hands: ArrayLike<number>, base: number, suit: numbe
   return pHigh + pJack + pLow + pGame;
 }
 
-export function bestTrump(hands: ArrayLike<number>, base: number): { suit: number; est: number } {
-  let suit = 0;
-  let est = -1;
+// ---- how often a hand makes its bid ----
+//
+// For the bid itself we want real chances, so these come from measurement: random
+// hands were pitched in a chosen suit and played out by four Medium bots
+// (scripts/hilojack-bidfit.ts), and a logistic curve was fitted to "the
+// pitching side took at least k points" for k = 1..4 from the facts below.
+export const BID_NF = 20;
+
+export function bidFeatures(hands: ArrayLike<number>, base: number, suit: number, f: Float64Array): boolean {
+  const m = hands[base + suit];
+  if (!m) return false;
+  const n = popcount(m);
+  const hasA = (m >> 12) & 1;
+  const hasK = (m >> 11) & 1;
+  const hasJ = (m >> R_JACK) & 1;
+  const hasT = (m >> R_TEN) & 1;
+  let sideAces = 0;
+  let sideKings = 0;
+  let sideTens = 0;
+  let voids = 0;
   for (let s = 0; s < 4; s++) {
-    const e = estimateSuit(hands, base, s);
-    if (e > est + 1e-9) {
-      est = e;
-      suit = s;
-    }
+    if (s === suit) continue;
+    const x = hands[base + s];
+    if (!x) voids++;
+    sideAces += (x >> 12) & 1;
+    sideKings += (x >> 11) & 1;
+    sideTens += (x >> R_TEN) & 1;
   }
-  return { suit, est };
+  const mineIsLow = Math.pow(28 / 46, loBit(m)); // nothing lower was dealt
+  f[0] = 1;
+  f[1] = hasA;
+  f[2] = hasK;
+  f[3] = (m >> 10) & 1;
+  f[4] = hasJ;
+  f[5] = hasT;
+  f[6] = n - 1;
+  f[7] = n === 1 ? 1 : 0;
+  f[8] = Math.pow(34 / 46, 12 - hiBit(m)); // no opponent holds a higher trump
+  f[9] = mineIsLow;
+  f[10] = hasJ * (n - 1);
+  f[11] = hasJ * popcount(m >> (R_JACK + 1));
+  f[12] = mineIsLow * (n - 1);
+  f[13] = hasT * (n - 1);
+  f[14] = sideAces;
+  f[15] = sideKings;
+  f[16] = sideTens;
+  f[17] = voids;
+  f[18] = hasA * hasK;
+  f[19] = mineIsLow * hasA;
+  return true;
 }
 
-// The highest bid this hand is worth on its own (0 = not worth a bid).
-export function bidLevel(est: number): number {
-  return est >= TUNE.bid5 ? 5 : est >= TUNE.bid4 ? 4 : est >= TUNE.bid3 ? 3 : est >= TUNE.bid2 ? 2 : 0;
+// Fitted weights, one row per "at least k points" (k = 1..4). Regenerate with
+//   npx vite-node scripts/hilojack-bidfit.ts
+export const BID_W: number[][] = [
+  [0.213, 14.535, 1.300, 0.720, 0.348, 0.005, 0.337, 0.189, -0.463, -0.638, 0.323, 1.604, 0.897, 0.343, 0.199, 0.110, 0.116, 0.019, -1.165, -0.076],
+  [-0.751, 2.395, 1.040, 0.561, 0.459, 0.084, 0.288, 0.139, 0.087, -0.404, 0.126, 0.409, 0.359, 0.129, 0.168, 0.086, 0.040, 0.018, 0.492, -0.483],
+  [-1.741, 1.453, 0.841, 0.443, 0.936, 0.292, 0.481, 0.197, -0.041, -0.010, -0.112, 0.249, -0.031, -0.071, 0.225, 0.105, -0.005, 0.036, 0.036, -0.099],
+  [-3.117, 1.263, 0.797, 0.429, 1.595, 0.267, 0.340, 0.040, -0.508, 0.247, 0.069, 0.151, -0.138, -0.068, 0.203, 0.091, -0.042, 0.030, -0.192, -0.109],
+];
+
+const bf = new Float64Array(BID_NF);
+
+// out[k - 1] = chance the pitching side takes at least k points with `suit`
+// as trump (k = 1..4); out[4] = points the other side takes on average.
+export function makeChances(hands: ArrayLike<number>, base: number, suit: number, out: Float64Array): boolean {
+  if (!bidFeatures(hands, base, suit, bf)) return false;
+  let prev = 1;
+  let mine = 0;
+  for (let k = 0; k < 4; k++) {
+    const w = BID_W[k];
+    let z = 0;
+    for (let i = 0; i < BID_NF; i++) z += w[i] * bf[i];
+    let p = 1 / (1 + Math.exp(-z));
+    if (p > prev) p = prev; // "at least 3" can't be likelier than "at least 2"
+    out[k] = p;
+    prev = p;
+    mine += p;
+  }
+  // Points in play: High, Low and Game (bar the odd tie), plus the Jack when
+  // it was dealt: certain if I hold it, 18 in 46 otherwise.
+  const total = 2.98 + (bf[4] ? 1 : 18 / 46);
+  out[4] = Math.max(0, total - mine);
+  return true;
+}
+
+// What the bidder knows about the game beyond its own cards.
+export type BidCtx = {
+  us: number; // my side's score
+  them: number;
+  target: number;
+  holder: number; // who holds the best bid so far: 1 partner, -1 an opponent, 0 nobody
+};
+const NO_CTX: BidCtx = { us: 0, them: 0, target: 21, holder: 0 };
+
+const ch = new Float64Array(5);
+
+// What pitching at `b` is worth in points per hand (mine minus theirs), from
+// the chances in `ch`: make it and score what we took, miss and lose the bid;
+// the other side keeps what it took either way.
+function bidValue(b: number, ctx: BidCtx): number {
+  const pm = ch[b - 1];
+  let v = b * pm - b * (1 - pm) - ch[4];
+  for (let k = b + 1; k <= 4; k++) v += ch[k - 1];
+  if (ctx.holder <= 0) {
+    // Only the pitching side can win the game, so the pitch is worth more
+    // when it could take us out, or when it stops them going out.
+    const need = ctx.target - ctx.us;
+    if (need <= 4) v += TUNE.goOut * ch[Math.max(b, need, 1) - 1];
+    if (ctx.target - ctx.them <= 4) v += TUNE.block;
+  }
+  return v;
+}
+
+// The suit to make trump after winning the pitch at `bid`: the one most likely
+// to make it (and, between equals, to take the most points).
+export function trumpFor(hands: ArrayLike<number>, base: number, bid: number): number {
+  const k = bid >= 4 ? 3 : bid < 2 ? 1 : bid - 1;
+  let suit = 0;
+  let best = -1;
+  for (let x = 0; x < 4; x++) {
+    if (!makeChances(hands, base, x, ch)) continue;
+    const v = ch[k] + 0.01 * (ch[0] + ch[1] + ch[2] + ch[3]);
+    if (v > best + 1e-9) {
+      best = v;
+      suit = x;
+    }
+  }
+  return suit;
 }
 
 // `high` is the best bid so far (1 if none). Returns 0 for pass.
-// A player with someone still to bid after them bids what the hand is worth,
-// so an opponent can't take the pitch for one more; the last bidder just
-// bids the minimum.
+//
+// For each suit it could make trump, the bot works out how likely the hand is
+// to take 2, 3 and 4 points (makeChances) and from that what pitching at each
+// level is worth. It bids when the cheapest bid open to it beats passing. With
+// bidders still to come it bids higher than it must when the hand can stand
+// it, so an opponent can't take the pitch for one more; the last bidder bids
+// the minimum. It never volunteers 5, which needs every trick.
 export function mediumBid(
   hands: ArrayLike<number>,
   base: number,
@@ -131,20 +283,46 @@ export function mediumBid(
   forced: boolean,
   last: boolean,
   why?: Why,
+  ctx: BidCtx = NO_CTX,
 ): number {
-  const { suit, est } = bestTrump(hands, base);
-  // Never volunteer a moon bid by rule of thumb: it needs every trick.
-  const level = Math.min(4, bidLevel(est));
+  const b0 = Math.max(2, high + 1);
+  const open = b0 <= 4 ? b0 : 4; // level to judge the hand at when no bid is open
+  let suit = -1;
+  let v0 = -Infinity;
+  for (let x = 0; x < 4; x++) {
+    if (!makeChances(hands, base, x, ch)) continue;
+    const v = bidValue(open, ctx);
+    if (v > v0 + 1e-9) {
+      v0 = v;
+      suit = x;
+    }
+  }
+  makeChances(hands, base, suit, ch);
+  const pass = ctx.holder > 0 ? TUNE.passPartner : ctx.holder < 0 ? TUNE.passOpp : TUNE.passNone;
   let bid = 0;
-  if (level > high) bid = last || !TUNE.jump ? Math.max(2, high + 1) : level;
-  else if (forced) bid = 2;
+  if (b0 <= 4 && v0 > pass) {
+    bid = b0;
+    if (!last) {
+      for (let b = 4; b > b0; b--) {
+        if (ch[b - 1] >= (b === 4 ? TUNE.jumpMake4 : TUNE.jumpMake) && bidValue(b, ctx) > pass + TUNE.jumpEdge) {
+          bid = b;
+          break;
+        }
+      }
+    }
+  } else if (forced) {
+    bid = 2;
+  }
   if (why) {
-    const d = `${suitGlyph(suit)} as trump looks worth ${est.toFixed(1)} points`;
+    const at = bid || open;
+    const d = `${suitGlyph(suit)} as trump: ${Math.round(100 * ch[at - 1])}% to make ${at}`;
     why.reason = bid
-      ? forced && level <= high
+      ? forced && !(v0 > pass)
         ? `dealer is stuck, forced 2 (${d})`
-        : `${d}`
-      : `${d}${high > 1 ? `, not enough to beat ${high}` : ""}`;
+        : d
+      : b0 > 4
+        ? `${d}, and it would take 5`
+        : `${d}, not worth the risk`;
   }
   return bid;
 }
@@ -182,12 +360,24 @@ export function mediumCard(s: Sim, me: number, why?: Why, forceSuit = -1): numbe
   const b = me * 4;
   const h = s.hands;
   const opening = s.trump < 0;
-  const T = opening ? (forceSuit >= 0 ? forceSuit : bestTrump(h, b).suit) : s.trump;
+  const T = opening ? (forceSuit >= 0 ? forceSuit : trumpFor(h, b, s.bid)) : s.trump;
 
   legalMasks(s, me, scratchLegal);
   if (opening) {
     for (let x = 0; x < 4; x++) if (x !== T) scratchLegal[x] = 0;
     if (!scratchLegal[T]) legalMasks(s, me, scratchLegal); // no card in that suit: anything
+  }
+  let nAllowed = 0; // by the rules, before any lead is ruled out as pointless
+  for (let x = 0; x < 4; x++) nAllowed += popcount(scratchLegal[x]);
+  if (s.n === 0 && TUNE.topFirst) {
+    for (let x = 0; x < 4; x++) {
+      let m = scratchLegal[x];
+      while (m) {
+        const r = loBit(m);
+        m &= m - 1;
+        if (dominatedLead(s, me, x * 13 + r, T)) scratchLegal[x] &= ~(1 << r);
+      }
+    }
   }
   let nLegal = 0;
   let onlyCard = -1;
@@ -199,7 +389,7 @@ export function mediumCard(s: Sim, me: number, why?: Why, forceSuit = -1): numbe
     }
   }
   if (nLegal === 1) {
-    if (why) why.reason = `${cardText(onlyCard)}, the only legal card`;
+    if (why) why.reason = `${cardText(onlyCard)}, the only ${nAllowed > 1 ? "sensible" : "legal"} card`;
     return onlyCard;
   }
 

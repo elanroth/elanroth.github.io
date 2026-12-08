@@ -9,7 +9,8 @@
 // Options: --a / --b  easy | medium | hard      --games N (pairs of games)
 //          --target 7|11|21 (default 21)        --seed N
 //          --hands N   play N single hands per side instead of full games
-//          --ta / --tb "bid2=1.7,pip=0.04"   try other Medium constants for one team
+//          --ta / --tb "jumpMake=0.6,pip=0.04"  try other Medium constants for one team
+//                      (e.g. --tb "topFirst=0" plays the old lead habits)
 //          --ha / --hb "worlds=80,bidWorlds=96" try other Hard settings for one team
 
 import type { Action, BotLevel, GameState, Seat } from "../src/HiLoJack/engine/types";

@@ -272,7 +272,12 @@ export function pickActionAtLevel(
     const b =
       level === "hard"
         ? hardBid(view, makeRng(decisionSeed(state, seat)), why)
-        : mediumBid(view.hand, 0, view.high, view.forced, view.last, why);
+        : mediumBid(view.hand, 0, view.high, view.forced, view.last, why, {
+            us: view.score[view.me & 1],
+            them: view.score[(view.me & 1) ^ 1],
+            target: view.target,
+            holder: view.highSeat < 0 ? 0 : (view.highSeat & 1) === (view.me & 1) ? 1 : -1,
+          });
     return { action: { type: "BID", seat, bid: b === 0 ? "pass" : (b as Bid) }, reason: why.reason };
   }
   if (state.phase.kind === "playing") {

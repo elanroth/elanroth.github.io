@@ -9,6 +9,7 @@ import { newDeck, rng } from "../engine/deck";
 import { nextBotAction, pickActionAtLevel } from "./heuristics";
 import { observe } from "./observe";
 import { cardId, legalMasks, loBit, newSim, play, result, seatIndex, turnOf } from "./sim";
+import { dominatedLead, makeChances, trumpFor } from "./medium";
 
 const c = (suit: Suit, rank: Rank): Card => ({ suit, rank });
 const PC = (seat: Seat, suit: Suit, rank: Rank): PlayedCard => ({ seat, card: { suit, rank } });
@@ -31,7 +32,7 @@ function whoseTurn(s: GameState): Seat | null {
 
 // A position in the middle of a hand, built directly.
 function playing(o: {
-  trump: Suit;
+  trump: Suit | null;
   pitcher: Seat;
   bid?: BidAmount;
   leader: Seat;
@@ -313,6 +314,145 @@ describe("medium: point sense the easy bot lacks", () => {
       expect(bidOf(bidding(good, {}, "E", "N"), "E", level)).not.toBe("pass");
       expect(bidOf(bidding(junk, { E: "pass", S: "pass", W: "pass" }, "N", "N"), "N", level)).toBe(2);
     }
+  });
+});
+
+describe("leads: never a card that another card of the same suit beats outright", () => {
+  const thinking: BotLevel[] = ["medium", "hard"];
+  const T = (seats: [Seat, Suit, Rank][], winner: Seat): TrickRecord => ({
+    cards: seats.map(([seat, suit, rank]) => PC(seat, suit, rank)),
+    winner,
+  });
+
+  it("opening lead with the ace and jack of the suit: the ace, not the jack", () => {
+    const s = playing({
+      trump: null, pitcher: "N", bid: 3, leader: "N",
+      hands: { N: [c("H", "A"), c("H", "J"), c("H", 6), c("C", "K"), c("D", 7), c("S", 4)] },
+    });
+    for (const level of thinking) expect(cardOf(s, "N", level)).toEqual(c("H", "A"));
+  });
+
+  it("ace and jack of a side suit, later in the hand: not the jack", () => {
+    // Hearts are trump and all gone from North's hand; the king and queen of
+    // clubs have not been seen. Both levels used to lead the jack here.
+    const s = playing({
+      trump: "H", pitcher: "W", bid: 3, leader: "N",
+      handLog: [
+        T([["W", "H", "A"], ["N", "H", 7], ["E", "S", "K"], ["S", "H", "K"]], "W"),
+        T([["W", "C", 3], ["N", "H", 3], ["E", "S", 5], ["S", "C", 4]], "N"),
+        T([["N", "H", 10], ["E", "D", 6], ["S", "D", 4], ["W", "H", 2]], "N"),
+      ],
+      hands: { N: [c("C", "J"), c("C", "A"), c("S", "Q")] },
+    });
+    for (const level of thinking) expect(cardOf(s, "N", level)).not.toEqual(c("C", "J"));
+  });
+
+  it("queen and jack of trump together: the queen goes first, the jack is kept", () => {
+    const s = playing({
+      trump: null, pitcher: "N", bid: 2, leader: "N",
+      hands: { N: [c("C", "Q"), c("C", "J"), c("S", "K"), c("S", 3), c("D", 2), c("D", 5)] },
+    });
+    expect(cardOf(s, "N", "medium")).toEqual(c("C", "Q"));
+    expect(cardOf(s, "N", "hard")).not.toEqual(c("C", "J"));
+  });
+
+  it("dominatedLead: under my own winner, and the wrong one of touching cards", () => {
+    const SPADES = 3;
+    const HEARTS = 2;
+    const holding = (ranks: Rank[], suit: Suit = "S") => {
+      const sim = newSim(0, 2, [0, 0], 21);
+      for (const r of ranks) {
+        const id = cardId(c(suit, r));
+        sim.hands[(id / 13) | 0] |= 1 << id % 13;
+      }
+      return (r: Rank) => dominatedLead(sim, 0, cardId(c(suit, r)), SPADES);
+    };
+    // Ace and jack with the king and queen unseen: only the ace.
+    let d = holding(["A", "J", 6]);
+    expect([d("A"), d("J"), d(6)]).toEqual([false, true, true]);
+    // A-K-Q-J all rank together: lead from the top, keep the jack.
+    d = holding(["A", "K", "Q", "J"]);
+    expect([d("A"), d("K"), d("Q"), d("J")]).toEqual([false, true, true, true]);
+    // No ace: king and nine don't touch, so both stay on offer.
+    d = holding(["K", 9]);
+    expect([d("K"), d(9)]).toEqual([false, false]);
+    // Jack-ten of trump: risk the ten, not the jack. In a side suit the jack
+    // is just one pip, so the ten is the one to keep.
+    d = holding(["J", 10]);
+    expect([d("J"), d(10)]).toEqual([true, false]);
+    d = holding(["J", 10], "H");
+    expect(HEARTS).not.toBe(SPADES);
+    expect([d("J"), d(10)]).toEqual([false, true]);
+  });
+});
+
+describe("bidding by the chance of making it", () => {
+  const masks = (hand: Card[]) => {
+    const m = new Int32Array(4);
+    for (const card of hand) {
+      const id = cardId(card);
+      m[(id / 13) | 0] |= 1 << id % 13;
+    }
+    return m;
+  };
+  const bidding = (
+    hand: Card[], bids: Partial<Record<Seat, Bid>>, turn: Seat, dealer: Seat, score = { NS: 0, EW: 0 },
+  ): GameState => ({
+    ...seated(),
+    score,
+    dealerSeat: dealer,
+    hands: { N: [], E: [], S: [], W: [], [turn]: hand },
+    phase: { kind: "bidding", turn, bids },
+  });
+  const bidOf = (s: GameState, seat: Seat, level: BotLevel) => {
+    const r = pickActionAtLevel(s, seat, level)!;
+    if (r.action.type !== "BID") throw new Error("expected a bid");
+    return { bid: r.action.bid, reason: r.reason };
+  };
+  const aceSix = [c("H", "A"), c("H", 6), c("D", "J"), c("C", 8), c("C", 6), c("S", 6)];
+  const strong = [c("S", "A"), c("S", "K"), c("S", "J"), c("S", 3), c("H", 5), c("D", 4)];
+  const junk = [c("C", 5), c("D", 7), c("H", 8), c("S", 6), c("C", 9), c("D", 4)];
+
+  it("the chances are sane: ordered, and they follow the hand", () => {
+    const out = new Float64Array(5);
+    for (const hand of [aceSix, strong, junk]) {
+      for (let suit = 0; suit < 4; suit++) {
+        if (!makeChances(masks(hand), 0, suit, out)) continue;
+        for (let k = 0; k < 4; k++) {
+          expect(out[k]).toBeGreaterThanOrEqual(0);
+          expect(out[k]).toBeLessThanOrEqual(1);
+          if (k) expect(out[k]).toBeLessThanOrEqual(out[k - 1]);
+        }
+      }
+    }
+    const SPADES = 3;
+    makeChances(masks(strong), 0, SPADES, out);
+    expect(out[2]).toBeGreaterThan(0.85); // A-K-J-3: three points nearly always
+    makeChances(masks(aceSix), 0, 2, out);
+    expect(out[1]).toBeGreaterThan(0.8); // ace and one small trump: a sound 2 ...
+    expect(out[2]).toBeLessThan(0.65); // ... but 3 is a coin flip
+    makeChances(masks(junk), 0, 0, out);
+    expect(out[1]).toBeLessThan(0.5);
+    expect(trumpFor(masks(strong), 0, 3)).toBe(SPADES);
+  });
+
+  it("ace and one small trump is a bid of 2, not 3; a real hand bids 3 or more", () => {
+    // The hand from the bug report: first to speak, it used to open 3.
+    for (const level of ["medium", "hard"] as BotLevel[]) {
+      expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", level).bid).toBe(2);
+      expect(bidOf(bidding(strong, {}, "E", "N"), "E", level).bid).toBeGreaterThanOrEqual(3);
+    }
+    expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", "medium").reason).toMatch(/% to make 2/);
+    // Over an opponent's 2 it would have to bid 3, and lets it go.
+    expect(bidOf(bidding(aceSix, { W: 2 }, "N", "S"), "N", "medium").bid).toBe("pass");
+  });
+
+  it("near the end the pitch is worth more: only the pitching side can win", () => {
+    const thin = [c("D", "Q"), c("D", 9), c("D", 4), c("C", 7), c("S", 5), c("H", 8)];
+    const east = (score: { NS: number; EW: number }) => bidOf(bidding(thin, {}, "E", "N", score), "E", "medium").bid;
+    expect(east({ NS: 0, EW: 0 })).toBe("pass");
+    expect(east({ NS: 19, EW: 3 })).not.toBe("pass"); // keep it from opponents who could go out
+    expect(east({ NS: 3, EW: 19 })).not.toBe("pass"); // two more points wins it
   });
 });
 
