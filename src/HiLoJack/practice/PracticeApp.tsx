@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useSkin } from "../view/SkinPicker";
 import { SKINS } from "../view/skins";
 import { GameChrome } from "../view/GameChrome";
@@ -8,6 +8,8 @@ import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
 import { BOT_LEVEL_LABEL, BotLevelPicker } from "../view/BotLevelPicker";
 import { HLJ_HREF } from "../links";
+import { loadSolverPref, saveSolverPref, useSolver } from "./useSolver";
+import { SolverPanel, solverHints } from "../view/SolverPanel";
 
 // Opened from a home-screen icon? The icon keeps the URL it was added with,
 // ?seed= included, so honouring that seed would throw away the game in
@@ -40,6 +42,8 @@ export function PracticeApp() {
   const [forgeTheme] = useForgeTheme();
   const reveal = useHandReveal(game.state, game.localSeat);
   const { compact } = useViewport();
+  const [solverOn, setSolverOn] = useState<boolean>(loadSolverPref);
+  const solver = useSolver(game.state, game.localSeat, game.handBids, game.botLevel, solverOn);
   // Touch-sized controls inside the phone menu, small ones in the desktop toolbar.
   const btn = compact
     ? "px-3 py-2 rounded-md border border-white/20 bg-white/10 text-white text-sm"
@@ -71,7 +75,11 @@ export function PracticeApp() {
         dispatch={game.dispatch}
         hideHandResult={reveal.visible}
         onNewGame={() => game.newGame()}
+        hints={solverOn ? solverHints(solver) ?? {} : undefined}
       />
+      {solverOn && !reveal.visible && (
+        <SolverPanel view={solver} state={game.state} localSeat={game.localSeat} level={game.botLevel} compact={compact} />
+      )}
       {reveal.visible && reveal.model && (
         <div className="fixed inset-0 z-[55]">
           <RevealView
@@ -126,6 +134,22 @@ export function PracticeApp() {
             aria-label="Auto-finish tricks"
           />
           Auto-finish tricks
+        </label>
+        <label
+          className={`flex items-center gap-1.5 ${small} cursor-pointer select-none`}
+          title="Shows what each of your bids and cards is worth, and who probably holds the cards that matter"
+        >
+          <input
+            type="checkbox"
+            checked={solverOn}
+            onChange={(e) => {
+              setSolverOn(e.target.checked);
+              saveSolverPref(e.target.checked);
+            }}
+            data-testid="hlj-solver-toggle"
+            aria-label="Solver"
+          />
+          Solver
         </label>
         {!game.autoFinish && !compact && (
           <div className="text-[10px] opacity-60">Space / Enter: next trick or hand</div>

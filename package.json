@@ -85,6 +85,7 @@
             "hilojack:dev": "bash scripts/hilojack-dev.sh",
             "hilojack:log": "node scripts/hilojack-log.mjs",
             "hilojack:e2e": "node scripts/hilojack-multiclient.mjs",
-            "hilojack:botlab": "vite-node scripts/hilojack-botlab.ts --"
+            "hilojack:botlab": "vite-node scripts/hilojack-botlab.ts --",
+            "hilojack:solverlab": "vite-node scripts/hilojack-solverlab.ts --"
       }
 }

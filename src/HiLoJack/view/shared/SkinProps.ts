@@ -13,4 +13,10 @@ export type SkinProps = {
   hideHandResult?: boolean;
   // When present, the game-over panel offers a "New game" button.
   onNewGame?: () => void;
+  // Single player with the solver switched on: a short note on each of your
+  // options. Cards are keyed suit then rank ("HJ", "S10"), bids "pass" / "2".."5".
+  hints?: Hints;
 };
+
+export type Hint = { text: string; tone: "best" | "close" | "worse" };
+export type Hints = { cards?: Record<string, Hint>; bids?: Record<string, Hint> };

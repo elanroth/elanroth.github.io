@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, BotLevel, GameState, Seat } from "../engine/types";
-import { DEFAULT_BOT_LEVEL } from "../engine/types";
+import { DEFAULT_BOT_LEVEL, SEATS } from "../engine/types";
 import { loadBotLevelPref, saveBotLevelPref } from "../view/BotLevelPicker";
 import { reducer } from "../engine/reducer";
 import { GameLogger } from "../log/logger";
@@ -101,6 +101,9 @@ export type PracticeGame = {
   continueGame: () => void; // Next trick / Next hand (also Space/Enter)
   botLevel: BotLevel;
   setBotLevel: (level: BotLevel) => void; // takes effect on the bots' next move
+  // This hand's bids so far, per seat in N, E, S, W order: -1 not yet, 0 pass,
+  // 2..5. The game state forgets them once play starts; the solver wants them.
+  handBids: number[];
 };
 
 declare global {
@@ -330,9 +333,22 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
     };
   }, [dispatch, logger, newGame, redeal, replayHand, continueGame, setAutoFinish, setBotLevel]);
 
+  const handBids = useMemo(() => {
+    const out = [-1, -1, -1, -1];
+    const evs = eventsRef.current;
+    for (let k = evs.length - 1; k >= 0; k--) {
+      const e = evs[k];
+      if (!("action" in e)) continue;
+      if (e.action.type === "START_HAND") break;
+      if (e.action.type === "BID") out[SEATS.indexOf(e.action.seat)] = e.action.bid === "pass" ? 0 : e.action.bid;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
   return {
     state, seed, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
     autoFinish, setAutoFinish, continueGame,
-    botLevel: state.botLevel ?? DEFAULT_BOT_LEVEL, setBotLevel,
+    botLevel: state.botLevel ?? DEFAULT_BOT_LEVEL, setBotLevel, handBids,
   };
 }
