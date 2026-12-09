@@ -309,7 +309,8 @@ export function SolverPanel({
             <div className="text-[11px] leading-4 opacity-80 flex flex-col gap-1.5">
               <p>
                 <b>Worth</b> is points for your side minus points for theirs, on average, with a game win counted as 6 extra.
-                Cards show how far behind the best card they are.
+                Cards show how far behind the best card they are: <b>best</b>, <b>≈</b> for a card that is as good as the
+                best (less than a twentieth of a point behind, a wash), or the points it gives up, such as −0.6.
               </p>
               <p>
                 It deals the hidden cards thousands of ways and gives more weight to the deals that fit how the others
