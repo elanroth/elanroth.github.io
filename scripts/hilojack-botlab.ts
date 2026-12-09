@@ -6,9 +6,10 @@
 // Team A sits North/South, team B East/West. Every deal is played twice with
 // the teams swapping seats, so neither side benefits from better cards.
 //
-// Options: --a / --b  easy | medium | hard      --games N (pairs of games)
+// Options: --a / --b  1..10 (or the old names easy | medium | hard)   --games N (pairs of games)
 //          --target 7|11|21 (default 21)        --seed N
-//          --hands N   play N single hands per side instead of full games
+//          --a / --b may also be a skill, e.g. "slip=0.5" or "look=1,worlds=40" (bot/skill.ts)
+//          --hands N   stop each game after N hands (--hands 1 --games 500: 500 deals from 0-0, each played both ways)
 //          --ta / --tb "jumpMake=0.6,pip=0.04"  try other Medium constants for one team
 //                      (e.g. --tb "topFirst=0" plays the old lead habits)
 //          --ha / --hb "worlds=80,bidWorlds=96" try other Hard settings for one team
@@ -16,7 +17,8 @@
 import type { Action, BotLevel, GameState, Seat } from "../src/HiLoJack/engine/types";
 import { SEATS, teamOf } from "../src/HiLoJack/engine/types";
 import { initialState, reducer } from "../src/HiLoJack/engine/reducer";
-import { pickActionAtLevel } from "../src/HiLoJack/bot/heuristics";
+import { pickActionAtLevel, pickActionWithSkill } from "../src/HiLoJack/bot/heuristics";
+import { parseSkill } from "../src/HiLoJack/bot/skill";
 import { TUNE } from "../src/HiLoJack/bot/medium";
 import { HARD_DEFAULTS } from "../src/HiLoJack/bot/hard";
 
@@ -109,7 +111,8 @@ function playGame(seed: number, nsLevel: BotLevel, ewLevel: BotLevel, tagNS: str
         Object.assign(TUNE, BASE_TUNE, TUNE_OF[ns ? tagNS : tagEW]);
         Object.assign(HARD_DEFAULTS, BASE_HARD, HARD_OF[ns ? tagNS : tagEW]);
         const t0 = performance.now();
-        const r = pickActionAtLevel(s, seat, ns ? nsLevel : ewLevel);
+        const lv: string = ns ? nsLevel : ewLevel;
+        const r = lv.includes("=") ? pickActionWithSkill(s, seat, parseSkill(lv)) : pickActionAtLevel(s, seat, lv as BotLevel);
         if (!r || (r.action.type !== "BID" && r.action.type !== "PLAY_CARD")) continue;
         const dt = performance.now() - t0;
         const k = st(ns ? tagNS : tagEW);
@@ -138,7 +141,7 @@ let winsA = 0;
 let winsB = 0;
 const t0 = Date.now();
 const maxHands = HANDS > 0 ? HANDS : Infinity;
-const rounds = HANDS > 0 ? 1 : GAMES;
+const rounds = GAMES;
 for (let g = 0; g < rounds; g++) {
   const seed = (SEED * 1000003 + g * 7919) >>> 0;
   const w1 = playGame(seed, A, B, tagA, tagB, maxHands); // A is North/South

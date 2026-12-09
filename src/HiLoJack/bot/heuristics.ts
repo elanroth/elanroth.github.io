@@ -1,19 +1,22 @@
-import type { Action, Bid, BotLevel, Card, GameState, PlayedCard, Seat, Suit } from "../engine/types";
-import { DEFAULT_BOT_LEVEL, partnerOf, teamOf } from "../engine/types";
+import type { Action, Bid, BotLevel, Card, GameState, LegacyBotLevel, PlayedCard, Seat, Suit } from "../engine/types";
+import { DEFAULT_BOT_LEVEL, asBotLevel, botLevelOf, partnerOf, teamOf } from "../engine/types";
 import { legalPlays, rankValue } from "../engine/rules";
 import { idToCard, makeRng, seatIndex } from "./sim";
 import { observe, observeBidding } from "./observe";
 import { type Why, mediumBid, mediumCard } from "./medium";
-import { hardBid, hardCard } from "./hard";
+import { HARD_DEFAULTS, hardBid, hardCard } from "./hard";
+import { likelyDeals } from "./solver";
+import { LEVELS, type Skill } from "./skill";
 
-// Three strengths (state.botLevel; see EXECPLAN §8, entry of 2026-12-05):
-//   easy   — the original "v0" rules in this file: no memory, no point sense.
-//   medium — medium.ts: counts cards and weighs every legal card by what the
-//            trick is worth and how likely our side is to take it.
-//   hard   — hard.ts: imagines the hidden hands many times and plays each
-//            option forward before choosing.
-// pickBid / pickCard / pickAction below are the EASY bot and are kept as they
-// were; nextBotAction is what the drivers call and it honours the level.
+// Ten strengths (state.botLevel, 1..10; the dials behind them are in skill.ts).
+// A bot chooses in one of three ways:
+//   simple rules  — the original "v0" rules in this file: no memory, no point sense;
+//   counting      — medium.ts: counts cards and weighs every legal card by what the
+//                   trick is worth and how likely our side is to take it;
+//   looking ahead — hard.ts: imagines the hidden hands many times and plays each
+//                   option forward before choosing.
+// pickBid / pickCard / pickAction below are the simple rules and are kept as
+// they were; nextBotAction is what the drivers call and it honours the level.
 
 function suitStrength(hand: Card[], suit: Suit): number {
   const inSuit = hand.filter((c) => c.suit === suit);
@@ -255,41 +258,74 @@ function decisionSeed(state: GameState, seat: Seat): number {
   return h >>> 0;
 }
 
-// What a bot at `level` does at `seat` right now (null: not its turn).
-// Medium and Hard see only their own cards and the public record of the hand
-// (observe.ts) — never state.hands of another seat.
-export function pickActionAtLevel(
+// What a bot of the given skill does at `seat` right now (null: not its turn).
+// Everything past the simple rules sees only the seat's own cards and the
+// public record of the hand (observe.ts), never state.hands of another seat.
+export function pickActionWithSkill(
   state: GameState,
   seat: Seat,
-  level: BotLevel,
+  k: Skill,
 ): { action: Action; reason: string } | null {
   const base = pickActionWithReason(state, seat);
-  if (level === "easy" || !base) return base;
+  if (!base) return base;
   if (base.action.type !== "BID" && base.action.type !== "PLAY_CARD") return base;
+  if (k.slip >= 1) return base;
+  // Which way of choosing decides this one.
+  const seed = decisionSeed(state, seat);
+  const dice = makeRng((seed ^ 0x51ed270b) >>> 0);
+  if (dice() < k.slip) return base;
+  const looks = k.look >= 1 || dice() < k.look;
   const why: Why = { reason: "" };
   if (state.phase.kind === "bidding") {
     const view = observeBidding(state, seat);
-    const b =
-      level === "hard"
-        ? hardBid(view, makeRng(decisionSeed(state, seat)), why)
-        : mediumBid(view.hand, 0, view.high, view.forced, view.last, why, {
-            us: view.score[view.me & 1],
-            them: view.score[(view.me & 1) ^ 1],
-            target: view.target,
-            holder: view.highSeat < 0 ? 0 : (view.highSeat & 1) === (view.me & 1) ? 1 : -1,
-          });
+    const b = looks
+      ? hardBid(view, makeRng(seed), why, { ...HARD_DEFAULTS, worlds: k.worlds, bidWorlds: k.bidWorlds })
+      : mediumBid(view.hand, 0, view.high, view.forced, view.last, why, {
+          us: view.score[view.me & 1],
+          them: view.score[(view.me & 1) ^ 1],
+          target: view.target,
+          holder: view.highSeat < 0 ? 0 : (view.highSeat & 1) === (view.me & 1) ? 1 : -1,
+        });
     return { action: { type: "BID", seat, bid: b === 0 ? "pass" : (b as Bid) }, reason: why.reason };
   }
   if (state.phase.kind === "playing") {
     const obs = observe(state, seat);
     const me = seatIndex(seat);
-    const id =
-      level === "hard"
-        ? hardCard(obs, me, makeRng(decisionSeed(state, seat)), why)
-        : mediumCard(obs, me, why);
+    let id: number;
+    if (!looks) {
+      id = mediumCard(obs, me, why);
+    } else {
+      const opts = { ...HARD_DEFAULTS, worlds: k.worlds, bidWorlds: k.bidWorlds };
+      const reads =
+        k.read > 0 &&
+        obs.trump >= 0 &&
+        legalPlays(state.hands[seat], state.phase.trick.cards, state.phase.trump).length > 1;
+      const deals = reads
+        ? likelyDeals(
+            state,
+            seat,
+            {
+              candidates: k.candidates, kept: k.worlds, minEffective: k.candidates / 5, chains: 4, burn: 200, moves: 50,
+              worlds: 0, bidWorlds: 0, agreePlay: k.read, agreeBid: k.read,
+            },
+            makeRng((seed ^ 0x2545f491) >>> 0),
+          )
+        : undefined;
+      id = hardCard(obs, me, makeRng(seed), why, opts, deals);
+    }
     return { action: { type: "PLAY_CARD", seat, card: idToCard(id) }, reason: why.reason };
   }
   return base;
+}
+
+// What a bot at `level` does at `seat` right now (null: not its turn). The old
+// level names are still taken ("hard" = the top of the scale).
+export function pickActionAtLevel(
+  state: GameState,
+  seat: Seat,
+  level: BotLevel | LegacyBotLevel,
+): { action: Action; reason: string } | null {
+  return pickActionWithSkill(state, seat, LEVELS[asBotLevel(level) ?? DEFAULT_BOT_LEVEL]);
 }
 
 // Helper used by the drivers: of the set of bot seats, find the first one
@@ -299,7 +335,7 @@ export function pickActionAtLevel(
 export function nextBotAction(
   state: GameState,
   botSeats: ReadonlySet<Seat>,
-  level: BotLevel = state.botLevel ?? DEFAULT_BOT_LEVEL,
+  level: BotLevel = botLevelOf(state),
 ): { seat: Seat; action: Action; reason: string } | null {
   if (botSeats.size === 0) return null;
   // Try each bot — for whose-turn actions, only the right seat returns non-null;
