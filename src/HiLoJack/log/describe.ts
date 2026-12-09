@@ -3,7 +3,7 @@
 
 import type { Action, Card, GameState, Seat, Suit, Team, TrickRecord } from "../engine/types";
 import { SEATS, nextSeatCW, teamOf } from "../engine/types";
-import { legalPlays, rankValue } from "../engine/rules";
+import { legalPlays, lowestBid, rankValue, standingBid } from "../engine/rules";
 
 export const SUIT_GLYPH: Record<Suit, string> = { C: "♣", D: "♦", H: "♥", S: "♠" };
 
@@ -114,10 +114,9 @@ export function rejectionReason(state: GameState, action: Action, n: Namer = sea
         action.bid === "pass"
       )
         return "dealer is stuck and must bid at least 2";
-      const nums = Object.values(prior).filter((b) => b !== "pass") as number[];
-      const high = nums.length ? Math.max(...nums) : 1;
-      if (action.bid !== "pass" && action.bid <= high)
-        return `bid ${action.bid} must exceed current high ${high}`;
+      const lowest = lowestBid(prior, action.seat, state.dealerSeat);
+      if (action.bid !== "pass" && action.bid < lowest)
+        return `bid ${action.bid} is too low: ${n.name(action.seat)} must bid at least ${lowest}`;
       return "invalid bid";
     }
     case "PLAY_CARD": {
@@ -315,7 +314,13 @@ export function describeTransition(
         hand: H,
         trick: 0,
         seat: s,
-        text: `${n.who(s)} ${action.bid === "pass" ? verb(n, s, "passes", "pass") : `${verb(n, s, "bids", "bid")} ${action.bid}`}${why}`,
+        text: `${n.who(s)} ${
+          action.bid === "pass"
+            ? verb(n, s, "passes", "pass")
+            : prev.phase.kind === "bidding" && action.bid === standingBid(prev.phase.bids)
+              ? `${verb(n, s, "takes", "take")} it at ${action.bid} as dealer`
+              : `${verb(n, s, "bids", "bid")} ${action.bid}`
+        }${why}`,
         data: { bid: action.bid },
       });
       if (next.phase.kind === "playing") {
