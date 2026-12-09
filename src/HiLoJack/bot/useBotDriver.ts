@@ -51,9 +51,9 @@ export function useBotDriver(
     }
 
     if (botSeats.size === 0) return;
-    // Only "is it a bot's turn?" here: Easy answers that as Hard would (null
-    // exactly when Hard's is), without running Hard's search a second time.
-    const next = nextBotAction(state, botSeats, "easy");
+    // Only "is it a bot's turn?" here: level 1 answers that as level 10 would
+    // (null exactly when its answer is), without running a search twice.
+    const next = nextBotAction(state, botSeats, 1);
     if (!next || next.action.type === "RESOLVE_TRICK") return;
     timeoutRef.current = setTimeout(() => {
       const g = gameRef.current;

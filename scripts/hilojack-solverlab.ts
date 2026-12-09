@@ -18,12 +18,16 @@
 // Options: --level easy|medium|hard (the bots at the table)   --hands N   --seed N
 //          --agreePlay X --agreeBid X --candidates N --worlds N --bidWorlds N
 
-import type { Action, Bid, BotLevel, GameState, Seat } from "../src/HiLoJack/engine/types";
+import type { Action, Bid, BotLevel as Level, GameState, LegacyBotLevel, Seat } from "../src/HiLoJack/engine/types";
+import { BOT_LEVELS, asBotLevel } from "../src/HiLoJack/engine/types";
 import { SEATS, teamOf } from "../src/HiLoJack/engine/types";
 import { initialState, reducer } from "../src/HiLoJack/engine/reducer";
 import { pickActionAtLevel } from "../src/HiLoJack/bot/heuristics";
 import { cardId, makeRng, seatIndex } from "../src/HiLoJack/bot/sim";
-import { type KnownBids, type SolverOpts, believability, solveBid, solvePlay, solverOpts } from "../src/HiLoJack/bot/solver";
+import { type KnownBids, type SolverOpts, agreeFor, believability, solveBid, solvePlay, solverOpts } from "../src/HiLoJack/bot/solver";
+
+// --level takes 1..10 or an old name (easy = 1, medium = 7, hard = 10).
+type BotLevel = Level | LegacyBotLevel;
 import { legalPlays } from "../src/HiLoJack/engine/rules";
 
 function arg(name: string, dflt: string): string {
@@ -31,7 +35,7 @@ function arg(name: string, dflt: string): string {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 }
 const MODE = arg("mode", "ranges");
-const LEVEL = arg("level", "medium") as BotLevel;
+const LEVEL = (asBotLevel(arg("level", "medium")) ?? 7) as Level;
 const HANDS = Number(arg("hands", "200"));
 const SEED = Number(arg("seed", "1"));
 const OPTS: SolverOpts = solverOpts(LEVEL);
@@ -87,12 +91,12 @@ function playHands(n: number, level: BotLevel, hooks: Hooks): void {
 const pct = (x: number) => `${(100 * x).toFixed(1)}%`;
 
 if (MODE === "agree") {
-  for (const level of ["easy", "medium", "hard"] as BotLevel[]) {
+  for (const level of BOT_LEVELS) {
     let plays = 0;
     let same = 0;
     let bidsN = 0;
     let bidSame = 0;
-    playHands(level === "hard" ? Math.min(HANDS, 150) : HANDS, level, {
+    playHands(level > 7 ? Math.min(HANDS, 150) : HANDS, level, {
       before(state, seat, _b, a) {
         const m = pickActionAtLevel(state, seat, "medium");
         if (!m) return;
@@ -109,7 +113,8 @@ if (MODE === "agree") {
         }
       },
     });
-    console.log(`${level}: plays the Medium card ${pct(same / plays)} of ${plays}; bids the Medium bid ${pct(bidSame / bidsN)} of ${bidsN}`);
+    const used = agreeFor(level);
+    console.log(`level ${String(level).padStart(2)}: plays the Medium card ${pct(same / plays)} of ${plays} (solver assumes ${pct(used.play)}); bids the Medium bid ${pct(bidSame / bidsN)} of ${bidsN} (assumes ${pct(used.bid)})`);
   }
 }
 

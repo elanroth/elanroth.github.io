@@ -570,7 +570,7 @@ describe("the shared lobby", () => {
     old = reducer(old, { type: "JOIN_SEAT", seat: "E", uid: "g-ben", nickname: "Ben" });
     old = reducer(old, { type: "JOIN_SEAT", seat: "S", uid: "g-ann", nickname: "Ann" });
     old = reducer(old, { type: "JOIN_SEAT", seat: "W", uid: `bot-W-${first}`, nickname: "Cat (bot)" });
-    old = reducer(old, { type: "SET_OPTIONS", botLevel: "hard" });
+    old = reducer(old, { type: "SET_OPTIONS", botLevel: 9 });
 
     const next = await openTable({
       lobby: "main",
@@ -583,7 +583,7 @@ describe("the shared lobby", () => {
     const s = foldTable(next);
     expect(s.phase.kind).toBe("lobby");
     expect(s.targetScore).toBe(11);
-    expect(s.botLevel).toBe("hard");
+    expect(s.botLevel).toBe(9);
     expect(s.score).toEqual({ NS: 0, EW: 0 });
     expect(s.players.N).toEqual({ uid: `bot-N-${next}`, nickname: "Alice" }); // bot uids belong to the new game
     expect(s.players.E).toEqual({ uid: "g-ben", nickname: "Ben" });

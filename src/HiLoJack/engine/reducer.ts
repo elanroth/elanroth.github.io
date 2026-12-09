@@ -1,6 +1,6 @@
 import {
-  Action, BOT_LEVELS, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
-  cardEq, nextSeatCW, teamOf,
+  Action, Bid, BidAmount, Card, GameState, PlayedCard, Seat, SEATS, Suit, TrickRecord,
+  asBotLevel, cardEq, nextSeatCW, teamOf,
 } from "./types";
 import { newDeck, shuffle } from "./deck";
 import { legalPlays, winnerOfTrick } from "./rules";
@@ -39,7 +39,9 @@ export function reducer(state: GameState, action: Action): GameState {
       const next: GameState = { ...state };
       if (action.targetScore !== undefined) next.targetScore = action.targetScore;
       // Bot strength can change at any time; it takes effect on the next bot move.
-      if (action.botLevel !== undefined && BOT_LEVELS.includes(action.botLevel)) next.botLevel = action.botLevel;
+      // An action from an old log names the level ("hard"); asBotLevel turns it into its number.
+      const level = asBotLevel(action.botLevel);
+      if (level !== null) next.botLevel = level;
       return next;
     }
 

@@ -6,7 +6,6 @@ import type { SolverView } from "../practice/useSolver";
 import type { Hint, Hints } from "./shared/SkinProps";
 import { displayName } from "./shared/names";
 import { relPos } from "./shared/orientation";
-import { BOT_LEVEL_LABEL } from "./BotLevelPicker";
 import { useViewport } from "./shared/useViewport";
 
 const GLYPH: Record<Suit, string> = { C: "♣", D: "♦", H: "♥", S: "♠" };
@@ -264,7 +263,7 @@ export function SolverPanel({
               </p>
               <p>
                 It deals the hidden cards thousands of ways and gives more weight to the deals that fit how the others
-                bid and played, assuming they follow the {BOT_LEVEL_LABEL[level]} bots' habits. <b>Who holds what</b> is
+                bid and played, assuming they play the way the level {level} bots do. <b>Who holds what</b> is
                 read off those weighted deals.
               </p>
               <p>

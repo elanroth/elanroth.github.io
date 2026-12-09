@@ -8,7 +8,7 @@ import { carrySeats } from "./controller/carrySeats";
 import { getOrCreateUid, getStoredNickname, rememberSeat, rememberedSeat } from "./controller/identity";
 import { CornerBar, SettingsButton, useSkin } from "./view/SkinPicker";
 import type { Action, BotLevel, Seat } from "./engine/types";
-import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
+import { SEATS, botLevelOf } from "./engine/types";
 import { BotLevelPicker } from "./view/BotLevelPicker";
 import { isBotUid } from "./controller/guard";
 import { botUid } from "./bot/heuristics";
@@ -304,7 +304,7 @@ function OnlineApp() {
               version={game.version}
               onNewGame={() => void newGame(true)}
               midGame={state.phase.kind !== "gameOver"}
-              botLevel={botSeats.size > 0 ? state.botLevel ?? DEFAULT_BOT_LEVEL : null}
+              botLevel={botSeats.size > 0 ? botLevelOf(state) : null}
               onBotLevel={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level }, { source: "user" })}
             />
           }
