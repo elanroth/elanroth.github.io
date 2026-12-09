@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { Action } from "../engine/types";
 import { useSkin } from "../view/SkinPicker";
 import { SKINS } from "../view/skins";
 import { GameChrome } from "../view/GameChrome";
@@ -8,7 +9,8 @@ import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
 import { BotLevelPicker } from "../view/BotLevelPicker";
 import { HLJ_HREF } from "../links";
-import { loadSolverPref, saveSolverPref, useSolver } from "./useSolver";
+import { loadSolverMode, saveSolverMode, useSolver, type SolverMode } from "./useSolver";
+import { useSolverReview } from "./useSolverReview";
 import { SolverPanel, solverHints } from "../view/SolverPanel";
 
 // Opened from a home-screen icon? The icon keeps the URL it was added with,
@@ -34,6 +36,12 @@ function seedFromUrl(): number | null {
   return Number.isFinite(n) ? Math.floor(Math.abs(n)) >>> 0 : null;
 }
 
+const SOLVER_MODES: { mode: SolverMode; label: string; title: string }[] = [
+  { mode: "off", label: "Off", title: "No solver" },
+  { mode: "before", label: "Before", title: "Shows what each bid and card is worth before you choose" },
+  { mode: "after", label: "After", title: "Stays quiet until you have moved, then shows whether it was the best move" },
+];
+
 // Single player: you (South) vs three bots, on this device only.
 export function PracticeApp() {
   const game = usePracticeGame(seedFromUrl());
@@ -42,8 +50,20 @@ export function PracticeApp() {
   const [forgeTheme] = useForgeTheme();
   const reveal = useHandReveal(game.state, game.localSeat);
   const { compact } = useViewport();
-  const [solverOn, setSolverOn] = useState<boolean>(loadSolverPref);
-  const solver = useSolver(game.state, game.localSeat, game.handBids, game.botLevel, solverOn);
+  const [solverMode, setSolverMode] = useState<SolverMode>(loadSolverMode);
+  const solver = useSolver(game.state, game.localSeat, game.handBids, game.botLevel, solverMode);
+  // "Reveal after": every bid and card you make goes past the review first,
+  // which notes it (and the position) before the game moves on.
+  const review = useSolverReview(game.state, game.localSeat, solverMode, solver);
+  const { note } = review;
+  const { dispatch: gameDispatch } = game;
+  const dispatch = useCallback(
+    (a: Action) => {
+      note(a);
+      gameDispatch(a);
+    },
+    [note, gameDispatch],
+  );
   // Touch-sized controls inside the phone menu, small ones in the desktop toolbar.
   const btn = compact
     ? "px-3 py-2 rounded-md border border-white/20 bg-white/10 text-white text-sm"
@@ -72,13 +92,23 @@ export function PracticeApp() {
       <SkinView
         state={game.state}
         localSeat={game.localSeat}
-        dispatch={game.dispatch}
+        dispatch={dispatch}
         hideHandResult={reveal.visible}
         onNewGame={() => game.newGame()}
-        hints={solverOn ? solverHints(solver) ?? {} : undefined}
+        hints={solverMode === "before" ? solverHints(solver) ?? {} : undefined}
+        review={review.skin}
       />
-      {solverOn && !reveal.visible && (
-        <SolverPanel view={solver} state={game.state} localSeat={game.localSeat} level={game.botLevel} compact={compact} />
+      {solverMode !== "off" && !reveal.visible && (
+        <SolverPanel
+          view={solver}
+          state={game.state}
+          localSeat={game.localSeat}
+          level={game.botLevel}
+          compact={compact}
+          mode={solverMode}
+          verdict={review.verdict}
+          checking={review.checking}
+        />
       )}
       {reveal.visible && reveal.model && (
         <div className="fixed inset-0 z-[55]">
@@ -135,22 +165,29 @@ export function PracticeApp() {
           />
           Auto-finish tricks
         </label>
-        <label
-          className={`flex items-center gap-1.5 ${small} cursor-pointer select-none`}
-          title="Shows what each of your bids and cards is worth, and who probably holds the cards that matter"
-        >
-          <input
-            type="checkbox"
-            checked={solverOn}
-            onChange={(e) => {
-              setSolverOn(e.target.checked);
-              saveSolverPref(e.target.checked);
-            }}
-            data-testid="hlj-solver-toggle"
-            aria-label="Solver"
-          />
-          Solver
-        </label>
+        <div className={`flex items-center ${compact ? "gap-2" : "gap-1.5"} ${small}`} role="group" aria-label="Solver">
+          <span>Solver</span>
+          <div className="inline-flex rounded-md border border-white/20 overflow-hidden">
+            {SOLVER_MODES.map(({ mode, label, title }, i) => (
+              <button
+                key={mode}
+                type="button"
+                title={title}
+                aria-pressed={solverMode === mode}
+                data-testid={`hlj-solver-mode-${mode}`}
+                onClick={() => {
+                  setSolverMode(mode);
+                  saveSolverMode(mode);
+                }}
+                className={`${compact ? "px-3 py-2 text-sm min-w-[44px]" : "px-2 py-0.5 text-[11px]"} ${
+                  i ? "border-l border-white/20" : ""
+                } ${solverMode === mode ? "bg-amber-400 text-slate-900 font-semibold" : "bg-white/10 text-white hover:bg-white/25"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         {!game.autoFinish && !compact && (
           <div className="text-[10px] opacity-60">Space / Enter: next trick or hand</div>
         )}

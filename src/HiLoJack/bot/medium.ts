@@ -32,6 +32,11 @@ export const TUNE = {
   passNone: 0.0, // nobody has bid yet
   passOpp: 0.0, // an opponent holds the bid
   passPartner: 1.2, // partner holds the bid
+  // The dealer bids last and may take the pitch at the number it stands at,
+  // without raising it. What the hand must be worth to do that:
+  dealerTake: 1, // 0: play as if the dealer too had to bid one more
+  takeOpp: -0.75, // from an opponent: better a thin pitch of ours than their sound one
+  takePartner: 1.2, // from partner
   jumpMake: 0.7, // bid above the minimum only if this likely to make it ...
   jumpEdge: 1.0, // ... and still this much better than passing
   jumpMake4: 0.9, // a jump to 4 only if nearly sure: a 3 is rarely overcalled
@@ -285,7 +290,9 @@ export function mediumBid(
   why?: Why,
   ctx: BidCtx = NO_CTX,
 ): number {
-  const b0 = Math.max(2, high + 1);
+  // The dealer (last to speak) may take the bid at the number it stands at.
+  const take = last && high >= 2 && TUNE.dealerTake > 0;
+  const b0 = take ? high : Math.max(2, high + 1);
   const open = b0 <= 4 ? b0 : 4; // level to judge the hand at when no bid is open
   let suit = -1;
   let v0 = -Infinity;
@@ -298,7 +305,15 @@ export function mediumBid(
     }
   }
   makeChances(hands, base, suit, ch);
-  const pass = ctx.holder > 0 ? TUNE.passPartner : ctx.holder < 0 ? TUNE.passOpp : TUNE.passNone;
+  const pass = take
+    ? ctx.holder > 0
+      ? TUNE.takePartner
+      : TUNE.takeOpp
+    : ctx.holder > 0
+      ? TUNE.passPartner
+      : ctx.holder < 0
+        ? TUNE.passOpp
+        : TUNE.passNone;
   let bid = 0;
   if (b0 <= 4 && v0 > pass) {
     bid = b0;

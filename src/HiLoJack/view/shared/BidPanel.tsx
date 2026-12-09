@@ -1,4 +1,5 @@
 import type { Action, Bid, GameState, Seat } from "../../engine/types";
+import { lowestBid, standingBid } from "../../engine/rules";
 import { displayName } from "./names";
 import type { Hint } from "./SkinProps";
 
@@ -9,6 +10,7 @@ export function BidPanel({
   variant = "classic",
   compact = false,
   hints,
+  verdict,
 }: {
   state: GameState;
   localSeat: Seat;
@@ -19,13 +21,20 @@ export function BidPanel({
   // The solver's value for each bid ("pass", "2".."5"), shown under its button.
   // An empty object keeps the row's space while the solver is still thinking.
   hints?: Record<string, Hint>;
+  // "Reveal after": once you have bid, your bid's note turns green (right) or
+  // red, and when it was wrong the right bid's note says "best" in green.
+  // null keeps the notes' row empty until then.
+  verdict?: { pick: string; best: string; right: boolean } | null;
 }) {
   if (state.phase.kind !== "bidding") return null;
   const turn = state.phase.turn;
   const isMyTurn = turn === localSeat;
   const priorBids = state.phase.bids;
-  const priorNumeric = Object.values(priorBids).filter((b) => b !== "pass") as number[];
-  const high = priorNumeric.length > 0 ? Math.max(...priorNumeric) : 1;
+  // The dealer, bidding last, may take the bid at the number it stands at.
+  const lowest = lowestBid(priorBids, localSeat, state.dealerSeat);
+
+  const standing = standingBid(priorBids);
+  const canTake = isMyTurn && localSeat === state.dealerSeat && standing >= 2;
 
   const allPassed = Object.values(priorBids).every((b) => b === "pass");
   const isDealerStuck =
@@ -59,9 +68,17 @@ export function BidPanel({
           <div style={{ display: "flex", gap: 8 }}>
             {buttons.map((b) => {
               const isPass = b === "pass";
-              const tooLow = !isPass && (b as number) <= high;
+              const tooLow = !isPass && (b as number) < lowest;
               const disabled = !isMyTurn || tooLow || (isPass && isDealerStuck);
-              const hint = disabled ? undefined : hints?.[String(b)];
+              const key = String(b);
+              const mark = !verdict
+                ? null
+                : key === verdict.pick
+                  ? { text: verdict.right ? "✓ you" : "you", cls: verdict.right ? "best" : "wrong", role: "pick" }
+                  : !verdict.right && key === verdict.best
+                    ? { text: "best", cls: "best", role: "best" }
+                    : null;
+              const hint = disabled ? undefined : hints?.[key];
               return (
                 <div key={String(b)}>
                   <button
@@ -73,10 +90,16 @@ export function BidPanel({
                   >
                     {isPass ? "Pass" : `${b}`}
                   </button>
-                  {hints && (
-                    <div className={`hlj-bid-hint ${hint ? `hlj-bid-hint--${hint.tone}` : ""}`} data-testid={`hlj-bid-hint-${b}`}>
-                      {hint ? hint.text : "\u00a0"}
+                  {mark ? (
+                    <div className={`hlj-bid-hint hlj-bid-hint--${mark.cls}`} data-testid={`hlj-bid-hint-${b}`} data-review={mark.role}>
+                      {mark.text}
                     </div>
+                  ) : (
+                    (hints || verdict !== undefined) && (
+                      <div className={`hlj-bid-hint ${hint ? `hlj-bid-hint--${hint.tone}` : ""}`} data-testid={`hlj-bid-hint-${b}`}>
+                        {hint ? hint.text : "\u00a0"}
+                      </div>
+                    )
                   )}
                 </div>
               );
@@ -84,6 +107,11 @@ export function BidPanel({
           </div>
           {isDealerStuck && (
             <div style={{ fontSize: 11, color: "var(--accent-warm)" }}>Dealer is stuck — must bid at least 2.</div>
+          )}
+          {canTake && (
+            <div style={{ fontSize: 11, color: "var(--muted)" }} data-testid="hlj-dealer-take">
+              You deal, so you may take it at {standing}.
+            </div>
           )}
         </div>
       </div>
@@ -98,7 +126,7 @@ export function BidPanel({
       <div className="flex gap-2">
         {buttons.map((b) => {
           const isPass = b === "pass";
-          const tooLow = !isPass && (b as number) <= high;
+          const tooLow = !isPass && (b as number) < lowest;
           const disabled =
             !isMyTurn || tooLow || (isPass && isDealerStuck);
           return (
@@ -119,6 +147,7 @@ export function BidPanel({
       {isDealerStuck && (
         <div className="text-[11px] opacity-70">Dealer is stuck — must bid at least 2.</div>
       )}
+      {canTake && <div className="text-[11px] opacity-70">You deal, so you may take it at {standing}.</div>}
     </div>
   );
 }

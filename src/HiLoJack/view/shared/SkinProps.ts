@@ -1,4 +1,4 @@
-import type { Action, GameState, Seat } from "../../engine/types";
+import type { Action, Card, GameState, Seat } from "../../engine/types";
 
 // The contract every skin implements. Locked in M1; future skins must consume only this.
 export type SkinProps = {
@@ -16,7 +16,17 @@ export type SkinProps = {
   // Single player with the solver switched on: a short note on each of your
   // options. Cards are keyed suit then rank ("HJ", "S10"), bids "pass" / "2".."5".
   hints?: Hints;
+  // Single player with the solver set to "Reveal after": the verdict on your
+  // last move. null = that setting is on but there is nothing to show yet.
+  review?: SolverReview | null;
 };
 
 export type Hint = { text: string; tone: "best" | "close" | "worse" };
+export type SolverReview = {
+  state: "right" | "wrong" | "checking";
+  text: string; // "Best play", "K♥ was better, by 0.6", "checking…"
+  played?: { card: Card; right: boolean }; // your card in the trick: flashes green or red
+  best?: Card; // the right card, still in your hand
+  bid?: { pick: string; best: string; right: boolean }; // bids as "pass" / "2".."5"
+};
 export type Hints = { cards?: Record<string, Hint>; bids?: Record<string, Hint> };
