@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { Seat } from "./engine/types";
-import { DEFAULT_BOT_LEVEL, SEATS } from "./engine/types";
+import { SEATS, botLevelOf } from "./engine/types";
 import { BotLevelPicker } from "./view/BotLevelPicker";
 import { lobbyLink } from "./links";
 import { storeNickname } from "./controller/identity";
@@ -269,7 +269,7 @@ export function Lobby({ uid, nick, setNick, gameId, lobbyError, game, onNewTable
           </div>
           <BotLevelPicker
             variant="lobby"
-            value={game.state.botLevel ?? DEFAULT_BOT_LEVEL}
+            value={botLevelOf(game.state)}
             disabled={busy}
             onChange={(level) => void game.dispatch({ type: "SET_OPTIONS", botLevel: level })}
           />

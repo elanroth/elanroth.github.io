@@ -35,7 +35,9 @@
 // cards; there is no known way to compute truly optimal play for a game like
 // this.
 
-import type { Bid, BotLevel, Card, GameState, Seat, Suit } from "../engine/types";
+import type { Bid, BotLevel, Card, GameState, LegacyBotLevel, Seat, Suit } from "../engine/types";
+import { DEFAULT_BOT_LEVEL, asBotLevel } from "../engine/types";
+import { LEVELS } from "./skill";
 import {
   R_TEN, SEAT_IDS, SUIT_IDS, type Sim, cardId, cloneSim, handOver, idToCard, legalMasks, loBit, newSim, play, popcount,
   result, seatIndex, shuffleInPlace, turnOf,
@@ -68,15 +70,24 @@ export type SolverOpts = {
   agreeBid: number;
 };
 
-// Measured by scripts/hilojack-solverlab.ts --mode agree: how often each level's
-// actual choice is the Medium rule's choice, when there is a choice.
-export const AGREE: Record<BotLevel, { play: number; bid: number }> = {
-  easy: { play: 0.62, bid: 0.68 },
-  medium: { play: 0.97, bid: 0.97 },
-  hard: { play: 0.71, bid: 0.84 },
-};
+// How often a bot's actual choice is the Medium rule's choice, when there is
+// a choice. Measured by scripts/hilojack-solverlab.ts --mode agree for the
+// three pure ways of choosing: the simple rules play the Medium card 62% of
+// the time and make the Medium bid 68%, the look-ahead 71% and 84%, and
+// counting cards is the Medium rule itself (0.97 is used, so one surprise
+// never rules a deal out). A level is a mix of those (skill.ts).
+export function agreeFor(level: BotLevel): { play: number; bid: number } {
+  const k = LEVELS[level];
+  const count = (1 - k.slip) * (1 - k.look);
+  const look = (1 - k.slip) * k.look;
+  return {
+    play: Math.min(0.97, k.slip * 0.62 + count + look * 0.71),
+    bid: Math.min(0.97, k.slip * 0.68 + count + look * 0.84),
+  };
+}
 
-export function solverOpts(level: BotLevel): SolverOpts {
+export function solverOpts(level: BotLevel | LegacyBotLevel): SolverOpts {
+  const agree = agreeFor(asBotLevel(level) ?? DEFAULT_BOT_LEVEL);
   return {
     candidates: 3000,
     kept: 320,
@@ -86,8 +97,8 @@ export function solverOpts(level: BotLevel): SolverOpts {
     moves: 100,
     worlds: 160,
     bidWorlds: 800,
-    agreePlay: AGREE[level].play,
-    agreeBid: AGREE[level].bid,
+    agreePlay: agree.play,
+    agreeBid: agree.bid,
   };
 }
 
@@ -450,17 +461,21 @@ export function believability(state: GameState, seat: Seat, opts: SolverOpts, bi
 const RANK_TXT = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
 const GLYPH = ["♣", "♦", "♥", "♠"];
 
-export function solvePlay(
-  state: GameState,
-  seat: Seat,
-  opts: SolverOpts,
-  rand: () => number,
-  bids?: KnownBids,
-  onProgress?: (a: PlayAdvice) => void,
-): PlayAdvice {
-  const c = playCtx(state, seat, bids);
+// Steps 1 and 2: imagine the hidden cards many ways, weigh each deal by how
+// well it explains what the others did, and keep a set in proportion.
+type Weighed = {
+  others: number[];
+  N: number;
+  cand: Int32Array; // [i * 16 ..] every imagined deal (cards still held)
+  weights: Float64Array;
+  total: number;
+  spread: number; // how many equally likely deals the weighted set is worth
+  kept: Int32Array; // [k * 16 ..] the deals kept
+  nKept: number;
+  shuffled: boolean; // kept deals came from random walks
+};
+function weighDeals(c: PlayCtx, opts: SolverOpts, rand: () => number): Weighed {
   const { obs, me } = c;
-  const team = me & 1;
   const others = [0, 1, 2, 3].filter((j) => j !== me);
   const order = others.filter((j) => obs.left[j] > 0).sort((a, b) => popcount(obs.voids[b]) - popcount(obs.voids[a]));
   const pool = unseenCards(obs, me);
@@ -508,6 +523,48 @@ export function solvePlay(
       for (let k = 0; k < mult && nKept < M; k++) kept.set(cand.subarray(i * 16, i * 16 + 16), nKept++ * 16);
     }
   }
+  return { others, N, cand, weights, total, spread, kept, nKept, shuffled };
+}
+
+// The kept deals as full positions (every hand filled in), for a bot that
+// wants to look ahead in likely deals rather than plain random ones. Sees
+// only `seat`'s cards and the public record, like everything else here.
+export function likelyDeals(
+  state: GameState,
+  seat: Seat,
+  opts: SolverOpts,
+  rand: () => number,
+  bids?: KnownBids,
+): Sim[] {
+  const c = playCtx(state, seat, bids);
+  const { obs, me } = c;
+  const w = weighDeals(c, opts, rand);
+  const out: Sim[] = [];
+  for (let k = 0; k < w.nKept; k++) {
+    const world = fullWorld(c, w.kept.subarray(k * 16, k * 16 + 16));
+    // The record of the hand must replay to the position on the table. If it
+    // does not (a position built by hand, a record cut short), there is
+    // nothing sound to read from it: give no deals, and the caller falls back
+    // on plain random ones.
+    if (world.trump !== obs.trump || world.n !== obs.n || world.done !== obs.done || turnOf(world) !== turnOf(obs)) return [];
+    for (let x = 0; x < 4; x++) if (world.hands[me * 4 + x] !== obs.hands[me * 4 + x]) return [];
+    out.push(world);
+  }
+  return out;
+}
+
+export function solvePlay(
+  state: GameState,
+  seat: Seat,
+  opts: SolverOpts,
+  rand: () => number,
+  bids?: KnownBids,
+  onProgress?: (a: PlayAdvice) => void,
+): PlayAdvice {
+  const c = playCtx(state, seat, bids);
+  const { obs, me } = c;
+  const team = me & 1;
+  const { others, N, cand, weights, total, spread, kept, nKept, shuffled } = weighDeals(c, opts, rand);
 
   // Ranges: where the cards that matter probably are. From every weighted
   // deal when those are varied enough, otherwise from the shuffled kept ones.

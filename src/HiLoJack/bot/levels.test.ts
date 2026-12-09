@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type {
-  Action, Bid, BidAmount, BotLevel, Card, GameState, PlayedCard, Rank, Seat, Suit, TrickRecord,
+  Action, Bid, BidAmount, BotLevel as Level, Card, GameState, LegacyBotLevel, PlayedCard, Rank, Seat, Suit, TrickRecord,
 } from "../engine/types";
-import { SEATS, cardEq, nextSeatCW, teamOf } from "../engine/types";
+import { BOT_LEVELS, SEATS, asBotLevel, cardEq, nextSeatCW, teamOf } from "../engine/types";
 import { initialState, reducer } from "../engine/reducer";
 import { legalPlays } from "../engine/rules";
 import { newDeck, rng } from "../engine/deck";
 import { nextBotAction, pickActionAtLevel } from "./heuristics";
+import { LEVELS, describeLevel } from "./skill";
+import { agreeFor } from "./solver";
 import { observe } from "./observe";
 import { cardId, legalMasks, loBit, newSim, play, result, seatIndex, turnOf } from "./sim";
 import { dominatedLead, makeChances, trumpFor } from "./medium";
+
+// Most of these tests are about the three ways of choosing, under their old
+// names: "easy" is level 1 (simple rules), "medium" level 7 (counting cards),
+// "hard" level 10 (looking ahead in likely deals).
+type BotLevel = Level | LegacyBotLevel;
 
 const c = (suit: Suit, rank: Rank): Card => ({ suit, rank });
 const PC = (seat: Seat, suit: Suit, rank: Rank): PlayedCard => ({ seat, card: { suit, rank } });
@@ -460,13 +467,19 @@ describe("the table's bot level", () => {
   it("SET_OPTIONS changes it at any time and ignores nonsense", () => {
     let s = seated();
     expect(s.botLevel).toBeUndefined();
-    s = reducer(s, { type: "SET_OPTIONS", botLevel: "hard" });
-    expect(s.botLevel).toBe("hard");
+    s = reducer(s, { type: "SET_OPTIONS", botLevel: 9 });
+    expect(s.botLevel).toBe(9);
     expect(s.targetScore).toBe(21);
-    s = reducer(reducer(s, { type: "START_HAND" }), { type: "SET_OPTIONS", botLevel: "easy" });
-    expect(s.botLevel).toBe("easy");
-    s = reducer(s, { type: "SET_OPTIONS", botLevel: "godlike" as BotLevel });
-    expect(s.botLevel).toBe("easy");
+    s = reducer(reducer(s, { type: "START_HAND" }), { type: "SET_OPTIONS", botLevel: 3 });
+    expect(s.botLevel).toBe(3);
+    for (const bad of ["godlike", 0, 11, 2.5]) {
+      s = reducer(s, { type: "SET_OPTIONS", botLevel: bad as Level });
+      expect(s.botLevel).toBe(3);
+    }
+    // A table from before the scale: the names still set the level that plays the same way.
+    expect(reducer(s, { type: "SET_OPTIONS", botLevel: "easy" }).botLevel).toBe(1);
+    expect(reducer(s, { type: "SET_OPTIONS", botLevel: "medium" }).botLevel).toBe(7);
+    expect(reducer(s, { type: "SET_OPTIONS", botLevel: "hard" }).botLevel).toBe(10);
   });
 
   it("nextBotAction follows the table's level", () => {
@@ -477,7 +490,7 @@ describe("the table's bot level", () => {
     });
     const seats = new Set<Seat>(["S"]);
     const at = (level?: BotLevel) => {
-      const a = nextBotAction({ ...smear, botLevel: level }, seats)!.action;
+      const a = nextBotAction({ ...smear, botLevel: level === undefined ? undefined : asBotLevel(level)! }, seats)!.action;
       return a.type === "PLAY_CARD" ? a.card : null;
     };
     expect(at("easy")).toEqual(c("H", 4));
@@ -515,3 +528,118 @@ describe("the levels are in order of strength", () => {
     expect(match("hard", "medium", 5, 7)).toBeGreaterThanOrEqual(0.6);
   }, 60000);
 });
+
+describe("the 1 to 10 scale", () => {
+  const sameAction = (a: Action, b: Action) => JSON.stringify(a) === JSON.stringify(b);
+
+  it("the dials move one way: fewer lapses, then more looking ahead", () => {
+    for (let i = 1; i < BOT_LEVELS.length; i++) {
+      const lo = LEVELS[BOT_LEVELS[i - 1]];
+      const hi = LEVELS[BOT_LEVELS[i]];
+      expect(hi.slip).toBeLessThanOrEqual(lo.slip);
+      expect(hi.look).toBeGreaterThanOrEqual(lo.look);
+      expect(hi.slip < lo.slip || hi.look > lo.look).toBe(true); // every step changes something
+    }
+    expect(LEVELS[1].slip).toBe(1);
+    expect(LEVELS[7]).toMatchObject({ slip: 0, look: 0 });
+    expect(LEVELS[10]).toMatchObject({ slip: 0, look: 1 });
+    expect(LEVELS[10].read).toBeGreaterThan(0);
+    expect(new Set(BOT_LEVELS.map(describeLevel)).size).toBeGreaterThanOrEqual(7);
+  });
+
+  it("reads a level from a number, an old name or a stored string, and nothing else", () => {
+    expect(BOT_LEVELS.map((l) => asBotLevel(l))).toEqual([...BOT_LEVELS]);
+    expect([asBotLevel("easy"), asBotLevel("medium"), asBotLevel("hard")]).toEqual([1, 7, 10]);
+    expect(asBotLevel("4")).toBe(4);
+    for (const bad of [0, 11, 3.5, -1, "", "expert", "1e1", null, undefined, {}, NaN]) expect(asBotLevel(bad)).toBeNull();
+  });
+
+  it("a level between 1 and 7 makes each choice by the simple rules or by counting cards, and uses both", () => {
+    let simple = 0;
+    let counted = 0;
+    let s = reducer(seated(31, 11), { type: "START_HAND" });
+    for (let guard = 0; guard < 4000 && s.phase.kind !== "gameOver"; guard++) {
+      let a: Action;
+      if (s.phase.kind === "scoring") a = s.phase.applied ? { type: "START_HAND" } : { type: "SCORE_HAND" };
+      else if (s.phase.kind === "playing" && s.phase.trick.cards.length === 4) a = { type: "RESOLVE_TRICK" };
+      else {
+        const seat = whoseTurn(s)!;
+        a = pickActionAtLevel(s, seat, 4)!.action;
+        const low = pickActionAtLevel(s, seat, 1)!.action;
+        const mid = pickActionAtLevel(s, seat, 7)!.action;
+        expect(sameAction(a, low) || sameAction(a, mid)).toBe(true);
+        if (!sameAction(low, mid)) {
+          if (sameAction(a, low)) simple++;
+          else counted++;
+        }
+      }
+      s = reducer(s, a);
+    }
+    expect(s.phase.kind).toBe("gameOver");
+    // Level 4 lapses on half its choices; where the two ways differ, both show up.
+    expect(simple).toBeGreaterThan(5);
+    expect(counted).toBeGreaterThan(5);
+    expect(simple / (simple + counted)).toBeGreaterThan(0.3);
+    expect(simple / (simple + counted)).toBeLessThan(0.7);
+  });
+
+  it("the same position gets the same answer at every level", () => {
+    let s = reducer(seated(12), { type: "START_HAND" });
+    for (let k = 0; k < 9; k++) s = reducer(s, pickActionAtLevel(s, whoseTurn(s)!, 7)!.action);
+    if (s.phase.kind === "playing" && s.phase.trick.cards.length === 4) s = reducer(s, { type: "RESOLVE_TRICK" });
+    const seat = whoseTurn(s)!;
+    for (const level of BOT_LEVELS) {
+      const first = pickActionAtLevel(s, seat, level)!;
+      expect(pickActionAtLevel(s, seat, level)).toEqual(first);
+      expect(reducer(s, first.action)).not.toBe(s); // and it is legal
+    }
+  });
+
+  it("level 10 looks ahead in deals that fit what was bid and played, once trump is set", () => {
+    let s = reducer(seated(8), { type: "START_HAND" });
+    const reasons: string[] = [];
+    for (let guard = 0; guard < 200 && s.phase.kind !== "scoring"; guard++) {
+      if (s.phase.kind === "playing" && s.phase.trick.cards.length === 4) {
+        s = reducer(s, { type: "RESOLVE_TRICK" });
+        continue;
+      }
+      const r = pickActionAtLevel(s, whoseTurn(s)!, 10)!;
+      if (s.phase.kind === "playing") reasons.push(r.reason);
+      s = reducer(s, r.action);
+    }
+    expect(reasons.length).toBe(24);
+    expect(reasons.filter((r) => /likely deals/.test(r)).length).toBeGreaterThan(6);
+    expect(reasons[0]).not.toMatch(/likely deals/); // the opening lead: nothing to read yet
+  }, 60000);
+
+  it("the solver is told how far to trust each level to play by the book", () => {
+    expect(agreeFor(7)).toEqual({ play: 0.97, bid: 0.97 });
+    expect(agreeFor(1).play).toBeCloseTo(0.62);
+    expect(agreeFor(10).play).toBeCloseTo(0.71);
+    for (const level of BOT_LEVELS) {
+      const a = agreeFor(level);
+      expect(a.play).toBeGreaterThan(0.6);
+      expect(a.play).toBeLessThanOrEqual(0.97);
+      expect(a.bid).toBeGreaterThanOrEqual(a.play);
+    }
+  });
+
+  it("further up the scale wins more: 4 beats 1, 7 beats 4", () => {
+    const wins = (a: Level, b: Level, games: number) => {
+      let w = 0;
+      let n = 0;
+      for (let g = 0; g < games; g++) {
+        for (const aIsNS of [true, false]) {
+          const end = playGame(2000 + g, 11, (seat) => ((teamOf(seat) === "NS") === aIsNS ? a : b));
+          if (end.phase.kind !== "gameOver") continue;
+          n++;
+          if ((end.phase.winner === "NS") === aIsNS) w++;
+        }
+      }
+      return w / n;
+    };
+    expect(wins(4, 1, 150)).toBeGreaterThan(0.6);
+    expect(wins(7, 4, 150)).toBeGreaterThan(0.6);
+  });
+});
+
