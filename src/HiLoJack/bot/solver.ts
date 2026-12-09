@@ -43,7 +43,7 @@ import {
   result, seatIndex, shuffleInPlace, turnOf,
 } from "./sim";
 import { observe, observeBidding, unseenCards } from "./observe";
-import { type BidCtx, makeChances, mediumBid, mediumCard } from "./medium";
+import { type BidCtx, dealerFor, makeChances, mediumBid, mediumCard } from "./medium";
 import { WIN_BONUS, decode, exactValues } from "./exact";
 
 export type SolverOpts = {
@@ -73,19 +73,19 @@ export type SolverOpts = {
 // How often a bot's actual choice is the Medium rule's choice, when there is
 // a choice. Measured by scripts/hilojack-solverlab.ts --mode agree for the
 // three pure ways of choosing: the simple rules play the Medium card 62% of
-// the time and make the Medium bid 63%, the look-ahead 71% and 73%, and
+// the time and make the Medium bid 58%, the look-ahead 71% and 75%, and
 // counting cards is the Medium rule itself (0.97 is used, so one surprise
 // never rules a deal out). A level is a mix of those (skill.ts). The bid
-// figures were measured again once the dealer could take the bid as it stands
-// (they were 68% and 84%: the look-ahead now bids up more often, so that an
-// opposing dealer cannot take a 2 at 2).
+// figures were measured again after each change to how the counting bot bids
+// (the dealer taking the bid as it stands; bidding out of an opposing dealer's
+// reach). They began at 68% and 84%.
 export function agreeFor(level: BotLevel): { play: number; bid: number } {
   const k = LEVELS[level];
   const count = (1 - k.slip) * (1 - k.look);
   const look = (1 - k.slip) * k.look;
   return {
     play: Math.min(0.97, k.slip * 0.62 + count + look * 0.71),
-    bid: Math.min(0.97, k.slip * 0.63 + count + look * 0.73),
+    bid: Math.min(0.97, k.slip * 0.58 + count + look * 0.75),
   };
 }
 
@@ -191,6 +191,7 @@ function auctionSeen(me: number, dealer: number, bids: KnownBids, score: ArrayLi
           them: score[(j & 1) ^ 1],
           target,
           holder: hSeat < 0 ? 0 : (hSeat & 1) === (j & 1) ? 1 : -1,
+          dealer: dealerFor(j, dealer),
         },
         actual,
         // pass (unless stuck) and every number from the lowest it could bid:
@@ -801,6 +802,7 @@ export function solveBid(
           them: v.score[(j & 1) ^ 1],
           target: v.target,
           holder: hSeat < 0 ? 0 : (hSeat & 1) === (j & 1) ? 1 : -1,
+          dealer: dealerFor(j, dealer),
         };
         const bj = mediumBid(world.hands, j * 4, high, forced, j === dealer, undefined, ctx);
         if (bj > 0) {
