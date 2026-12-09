@@ -13,7 +13,7 @@ import { BidPanel } from "./shared/BidPanel";
 import { ScoreBoard } from "./shared/ScoreBoard";
 import { LastTrickButton } from "./shared/LastTrickButton";
 import { relPos, rotationFor } from "./shared/orientation";
-import type { Hints, SkinProps } from "./shared/SkinProps";
+import type { Hints, SkinProps, SolverReview } from "./shared/SkinProps";
 import { displayName, initialOf, teamMembers, teamShort } from "./shared/names";
 import { useForgeTheme } from "./forgeTheme";
 import { handStep, useViewport, type Viewport, CORNER_SCORE_LEFT, cornerMode } from "./shared/useViewport";
@@ -121,6 +121,31 @@ export const FORGE_CSS = `
 .hlj-forge .hlj-bid-hint--best { color: #15803d; }
 .hlj-forge .hlj-bid-hint--worse { color: var(--accent-warm); }
 .hlj-forge[data-theme="dark"] .hlj-bid-hint--best { color: #86efac; }
+.hlj-forge .hlj-bid-hint--wrong { color: #dc2626; }
+.hlj-forge[data-theme="dark"] .hlj-bid-hint--wrong { color: #fca5a5; }
+/* "Reveal after": a ring round the card you played (green right, red wrong) or
+   the right card in your hand. It pulses three times, then stays. Drawn over
+   the card's own rings (legal, trick winner) so it is never hidden by them. */
+.hlj-forge .hlj-review { position: relative; }
+.hlj-forge .hlj-review::after {
+  content: ""; position: absolute; inset: -5px; border-radius: inherit; pointer-events: none; z-index: 3;
+  border: 3px solid var(--rev); animation: hljReviewPulse 500ms ease-in-out 3;
+}
+.hlj-forge .hlj-review--right { --rev: #16a34a; --rev-glow: rgba(22, 163, 74, .75); }
+.hlj-forge .hlj-review--wrong { --rev: #dc2626; --rev-glow: rgba(220, 38, 38, .75); }
+@keyframes hljReviewPulse {
+  0%, 100% { box-shadow: 0 0 0 0 var(--rev-glow); }
+  50% { box-shadow: 0 0 18px 7px var(--rev-glow); }
+}
+@media (prefers-reduced-motion: reduce) { .hlj-forge .hlj-review::after { animation: none; } }
+.hlj-forge .hlj-verdict {
+  display: inline-block; font-family: var(--sans); font-size: 13px; font-weight: 700; line-height: 1.3;
+  padding: 4px 12px; border-radius: 12px; border: 2px solid var(--ink); text-align: center;
+  background: var(--surface); color: var(--muted); box-shadow: 2px 2px 0 var(--seat-shadow);
+}
+.hlj-forge .hlj-verdict--right { background: #dcfce7; color: #14532d; border-color: #16a34a; box-shadow: 2px 2px 0 #16a34a; }
+.hlj-forge .hlj-verdict--wrong { background: #fee2e2; color: #7f1d1d; border-color: #dc2626; box-shadow: 2px 2px 0 #dc2626; }
+.hlj-forge.hlj-compact .hlj-verdict { font-size: 12px; padding: 3px 10px; }
 .hlj-forge .hlj-forge-card--click:hover { transform: translateY(-8px); }
 .hlj-forge .hlj-seat {
   display: inline-flex; align-items: center; gap: 8px; background: var(--surface); border: 2px solid var(--ink);
@@ -225,6 +250,23 @@ function sortedForDisplay(cards: CardT[]): CardT[] {
 }
 
 const cardKey = (c: CardT) => `${c.suit}${c.rank}`;
+// Corner radius of the Forge card faces (shared/Card.tsx FORGE_DIMS), for the review ring.
+const CARD_RADIUS = { xs: 8, sm: 10, md: 12, lg: 16 } as const;
+
+// "Reveal after": the verdict on your last move, in a line of plain words.
+function VerdictLine({ review }: { review: SolverReview }) {
+  return (
+    <div
+      className={`hlj-verdict ${review.state === "checking" ? "" : `hlj-verdict--${review.state}`}`}
+      data-testid="hlj-solver-verdict"
+      data-verdict={review.state}
+      role="status"
+      aria-live="polite"
+    >
+      {review.text}
+    </div>
+  );
+}
 
 // ---------- sub-components ----------
 
@@ -324,7 +366,21 @@ function SideHand({ count, side, compact }: { count: number; side: "left" | "rig
   );
 }
 
-function LocalHand({ state, localSeat, dispatch, vp, hints }: { state: GameState; localSeat: Seat; dispatch: SkinProps["dispatch"]; vp: Viewport; hints?: Hints }) {
+function LocalHand({
+  state,
+  localSeat,
+  dispatch,
+  vp,
+  hints,
+  review,
+}: {
+  state: GameState;
+  localSeat: Seat;
+  dispatch: SkinProps["dispatch"];
+  vp: Viewport;
+  hints?: Hints;
+  review?: SolverReview | null;
+}) {
   const raw = state.hands[localSeat] ?? [];
   // Large cards overlap as much as needed to fit a phone's width; a landscape
   // phone has no height to spare, so it gets medium cards.
@@ -343,6 +399,7 @@ function LocalHand({ state, localSeat, dispatch, vp, hints }: { state: GameState
     <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
       {hand.map((card, i) => {
         const playable = myTurn && legalSet.has(cardKey(card));
+        const isBest = !!review?.best && cardKey(review.best) === cardKey(card);
         const mid = (hand.length - 1) / 2;
         const off = i - mid;
         return (
@@ -365,14 +422,26 @@ function LocalHand({ state, localSeat, dispatch, vp, hints }: { state: GameState
                 {hints.cards[cardKey(card)].text}
               </div>
             )}
-            <CardFace
-              variant="forge"
-              size={size}
-              card={card}
-              highlight={playable}
-              disabled={myTurn && !playable}
-              onClick={playable ? () => dispatch({ type: "PLAY_CARD", seat: localSeat, card }) : undefined}
-            />
+            {/* "Reveal after": the card you should have played. */}
+            {isBest && (
+              <div className="hlj-hint hlj-hint--best" data-testid={`hlj-review-best-${card.rank}${card.suit}`}>
+                best
+              </div>
+            )}
+            <div
+              className={isBest ? "hlj-review hlj-review--right" : undefined}
+              data-review={isBest ? "best" : undefined}
+              style={{ borderRadius: CARD_RADIUS[size] + 5 }}
+            >
+              <CardFace
+                variant="forge"
+                size={size}
+                card={card}
+                highlight={playable}
+                disabled={myTurn && !playable}
+                onClick={playable ? () => dispatch({ type: "PLAY_CARD", seat: localSeat, card }) : undefined}
+              />
+            </div>
           </div>
         );
       })}
@@ -382,20 +451,41 @@ function LocalHand({ state, localSeat, dispatch, vp, hints }: { state: GameState
 
 // A landscape phone's trick area is too short for medium cards: they cover
 // each other (your own card disappears under your partner's).
-function PlayedTrick({ state, localSeat, short }: { state: GameState; localSeat: Seat; short?: boolean }) {
+function PlayedTrick({
+  state,
+  localSeat,
+  short,
+  review,
+}: {
+  state: GameState;
+  localSeat: Seat;
+  short?: boolean;
+  review?: SolverReview | null;
+}) {
   if (state.phase.kind !== "playing") return null;
   const { cards, winner } = state.phase.trick;
   return (
     <>
       {cards.map((p) => {
         const pos = relPos(p.seat, localSeat);
+        const size = short ? "sm" : "md";
+        const judged =
+          review?.played && p.seat === localSeat && cardKey(review.played.card) === cardKey(p.card) ? review.played : null;
         return (
           <div
             key={`${p.seat}-${cardKey(p.card)}`}
             style={{ position: "absolute", ...PLAYED_POS[pos], transform: "translate(-50%, -50%)" }}
           >
             <div className="hlj-played" style={{ transform: `rotate(${rotationFor(p.seat, localSeat)}deg)` }}>
-              <CardFace variant="forge" size={short ? "sm" : "md"} card={p.card} highlight={winner === p.seat} />
+              {/* "Reveal after": your card flashes green (best) or red. */}
+              <div
+                className={judged ? `hlj-review hlj-review--${judged.right ? "right" : "wrong"}` : undefined}
+                data-testid={judged ? "hlj-review-played" : undefined}
+                data-review={judged ? (judged.right ? "right" : "wrong") : undefined}
+                style={{ borderRadius: CARD_RADIUS[size] + 5 }}
+              >
+                <CardFace variant="forge" size={size} card={p.card} highlight={winner === p.seat} />
+              </div>
             </div>
           </div>
         );
@@ -506,7 +596,7 @@ function CenterPanel({
 
 // ---------- main ----------
 
-export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult, onNewGame, hints }: SkinProps) {
+export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitcher, hideHandResult, onNewGame, hints, review }: SkinProps) {
   useForgeFonts();
   const [theme] = useForgeTheme();
   const partner = partnerOf(localSeat);
@@ -520,6 +610,12 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
   const n = (s: Seat) => state.hands[s]?.length ?? 0;
   const vp = useViewport();
   const { compact, short } = vp;
+  // Where the verdict line goes, so it covers neither your cards, the trick
+  // nor the bid buttons: beside the hand where there is room on either side of
+  // it (desktop, a phone held sideways); on a phone held upright the hand fills
+  // the width, so on top of the column at the bottom (above the bid panel or
+  // the hand), which only grows upward into the free middle of the table.
+  const verdictBeside = !compact || short;
 
   return (
     <div
@@ -587,7 +683,7 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         }`}
       >
         <div className="relative" style={short ? { width: "40%", height: "40%", marginTop: -72 } : compact ? { width: "86%", height: "44%", marginTop: "-12%" } : { width: "56%", height: "52%", marginTop: "-4%" }}>
-          <PlayedTrick state={state} localSeat={localSeat} short={short} />
+          <PlayedTrick state={state} localSeat={localSeat} short={short} review={review} />
           {state.phase.kind === "playing" && state.phase.trick.cards.length === 4 && (
             <div className="pointer-events-auto" style={
                 short
@@ -624,10 +720,36 @@ export default function SkinBForge({ state, localSeat, dispatch, devPhaseSwitche
         className={`absolute left-0 right-0 z-30 flex flex-col items-center ${compact ? "gap-2" : "gap-3"}`}
         style={{ bottom: compact ? "calc(8px + env(safe-area-inset-bottom, 0px))" : 16 }}
       >
+        {review && !verdictBeside && <VerdictLine review={review} />}
         {state.phase.kind === "bidding" && (
-          <BidPanel state={state} localSeat={localSeat} dispatch={dispatch} variant="forge" compact={compact} hints={hints ? hints.bids ?? {} : undefined} />
+          <BidPanel
+            state={state}
+            localSeat={localSeat}
+            dispatch={dispatch}
+            variant="forge"
+            compact={compact}
+            hints={hints ? hints.bids ?? {} : undefined}
+            verdict={review === undefined ? undefined : review?.bid ?? null}
+          />
         )}
-        <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} hints={hints} />
+        <div style={{ position: "relative" }}>
+          <LocalHand state={state} localSeat={localSeat} dispatch={dispatch} vp={vp} hints={hints} review={review} />
+          {review && verdictBeside && (
+            <div
+              style={{
+                position: "absolute",
+                left: "100%",
+                top: "50%",
+                transform: "translateY(-50%)",
+                marginLeft: 24,
+                width: "max-content",
+                maxWidth: "max(140px, calc((100vw - 100%) / 2 - 40px))",
+              }}
+            >
+              <VerdictLine review={review} />
+            </div>
+          )}
+        </div>
         <SeatTag state={state} seat={localSeat} localSeat={localSeat} active={active === localSeat} />
       </div>
     </div>

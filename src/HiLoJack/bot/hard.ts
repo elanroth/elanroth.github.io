@@ -185,7 +185,8 @@ export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpt
 
   const options: number[] = [];
   if (!v.forced) options.push(0);
-  for (let b = Math.max(2, v.high + 1); b <= 5; b++) options.push(b);
+  // The dealer, bidding last, may take the bid at the number it stands at.
+  for (let b = v.high < 2 ? 2 : v.last ? v.high : v.high + 1; b <= 5; b++) options.push(b);
   if (options.length === 1) {
     if (why) why.reason = options[0] === 0 ? "no legal bid left" : "dealer is stuck, forced bid";
     return options[0];

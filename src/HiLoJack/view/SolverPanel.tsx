@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { BotLevel, Card, GameState, Seat, Suit } from "../engine/types";
+import type { Bid, BotLevel, Card, GameState, Seat, Suit } from "../engine/types";
 import { SEATS, teamOf } from "../engine/types";
 import type { Advice, BidAdvice, PlayAdvice } from "../bot/solver";
-import type { SolverView } from "../practice/useSolver";
+import type { SolverMode, SolverView } from "../practice/useSolver";
+import type { Verdict } from "../practice/useSolverReview";
 import type { Hint, Hints } from "./shared/SkinProps";
 import { displayName } from "./shared/names";
 import { relPos } from "./shared/orientation";
@@ -55,8 +56,10 @@ function CardName({ card }: { card: Card }) {
 
 // Your cards. The table already shows each card's note, so this starts as one
 // line (the best card and the chance the bid is made) and opens to the list.
-function PlayRows({ a, weMake }: { a: PlayAdvice; weMake: boolean }) {
-  const [all, setAll] = useState(false);
+// `pick` ("Reveal after"): the card you played, marked in the list, which then
+// starts open.
+function PlayRows({ a, weMake, pick }: { a: PlayAdvice; weMake: boolean; pick?: Card }) {
+  const [all, setAll] = useState(!!pick);
   const top = a.cards[0].value;
   const makes = weMake ? "we make it" : "they make it";
   if (!all) {
@@ -89,9 +92,18 @@ function PlayRows({ a, weMake }: { a: PlayAdvice; weMake: boolean }) {
       <tbody>
         {a.cards.map((c) => {
           const h = note(top - c.value);
+          const mine = !!pick && pick.suit === c.card.suit && pick.rank === c.card.rank;
           return (
-            <tr key={`${c.card.suit}${c.card.rank}`} data-testid={`hlj-solver-card-${c.card.rank}${c.card.suit}`}>
-              <td><CardName card={c.card} /></td>
+            <tr
+              key={`${c.card.suit}${c.card.rank}`}
+              data-testid={`hlj-solver-card-${c.card.rank}${c.card.suit}`}
+              data-pick={mine ? "1" : undefined}
+              className={mine ? "bg-white/10" : undefined}
+            >
+              <td>
+                <CardName card={c.card} />
+                {mine && <span className="ml-1.5 text-[10px] opacity-70">you</span>}
+              </td>
               <td className={`text-right font-mono ${TONE[h.tone]}`}>{h.text}</td>
               <td className="text-right font-mono">{pct(c.make)}</td>
             </tr>
@@ -102,7 +114,7 @@ function PlayRows({ a, weMake }: { a: PlayAdvice; weMake: boolean }) {
   );
 }
 
-function BidRows({ a }: { a: BidAdvice }) {
+function BidRows({ a, pick }: { a: BidAdvice; pick?: Bid }) {
   const top = Math.max(...a.options.map((o) => o.value));
   return (
     <table className="w-full text-[12px] leading-5">
@@ -117,9 +129,18 @@ function BidRows({ a }: { a: BidAdvice }) {
         {a.options.map((o) => {
           const behind = top - o.value;
           const tone = behind < 0.03 ? "best" : behind < 0.4 ? "close" : "worse";
+          const mine = pick !== undefined && pick === o.bid;
           return (
-            <tr key={String(o.bid)} data-testid={`hlj-solver-bid-${o.bid}`}>
-              <td className="font-mono font-semibold">{o.bid === "pass" ? "Pass" : o.bid}</td>
+            <tr
+              key={String(o.bid)}
+              data-testid={`hlj-solver-bid-${o.bid}`}
+              data-pick={mine ? "1" : undefined}
+              className={mine ? "bg-white/10" : undefined}
+            >
+              <td className="font-mono font-semibold">
+                {o.bid === "pass" ? "Pass" : o.bid}
+                {mine && <span className="ml-1.5 text-[10px] font-normal opacity-70">you</span>}
+              </td>
               <td className={`text-right font-mono ${TONE[tone]}`}>{signed(o.value)}</td>
               <td className="text-right font-mono">
                 {o.suit && o.make !== null ? (
@@ -194,12 +215,20 @@ export function SolverPanel({
   localSeat,
   level,
   compact,
+  mode = "before",
+  verdict = null,
+  checking = false,
 }: {
   view: SolverView;
   state: GameState;
   localSeat: Seat;
   level: BotLevel;
   compact: boolean;
+  // "after": nothing but the header until you have moved, then the verdict on
+  // that move and the options it was judged on (`verdict`, from useSolverReview).
+  mode?: SolverMode;
+  verdict?: Verdict | null;
+  checking?: boolean;
 }) {
   const [open, setOpen] = useState(!compact);
   const [about, setAbout] = useState(false);
@@ -209,6 +238,10 @@ export function SolverPanel({
   if (ph.kind !== "bidding" && ph.kind !== "playing") return null;
   const weMake = ph.kind === "playing" && teamOf(ph.pitcher) === teamOf(localSeat);
   const options = a && view.current && (a.kind === "bid" ? a.options.length > 0 && a.solved > 0 : a.cards.length > 0);
+  const after = mode === "after";
+  const judged = after ? verdict : null;
+  const statusText = after ? (checking ? "checking…" : judged?.advice.solved ? `${judged.advice.solved} deals` : "") : status(a, view);
+  const hasBody = !after || checking || !!judged;
 
   return (
     <div
@@ -229,24 +262,41 @@ export function SolverPanel({
       >
         <span className="opacity-80">Solver</span>
         <span className="ml-auto font-mono normal-case tracking-normal opacity-60" data-testid="hlj-solver-status">
-          {status(a, view)}
+          {statusText}
         </span>
         <span aria-hidden className="opacity-60">{open ? "▾" : "▸"}</span>
       </button>
-      {open && (
+      {open && hasBody && (
         // Short enough to stay clear of the player on the right; scrolls if it must.
         <div
           className="px-2.5 pb-2 flex flex-col gap-2 overflow-y-auto"
-          style={{ maxHeight: compact ? "60vh" : "max(120px, calc(50vh - 175px))" }}
+          style={{ maxHeight: compact ? "60vh" : "max(120px, calc(50vh - 190px))" }}
         >
-          {options && a && (a.kind === "bid" ? <BidRows a={a} /> : <PlayRows a={a} weMake={weMake} />)}
-          {!options && ph.kind === "bidding" && ph.turn !== localSeat && (
+          {after && checking && <div className="text-[11px] opacity-60">Checking your move…</div>}
+          {judged && (
+            <>
+              <div
+                className={`text-[12px] font-semibold ${judged.review.right ? "text-emerald-300" : "text-rose-300"}`}
+                data-testid="hlj-solver-panel-verdict"
+                data-verdict={judged.review.right ? "right" : "wrong"}
+              >
+                {judged.late ? `Last move: ${judged.review.text}` : judged.review.text}
+              </div>
+              {judged.advice.kind === "bid" && judged.review.kind === "bid" ? (
+                <BidRows a={judged.advice} pick={judged.review.pick} />
+              ) : judged.advice.kind === "play" && judged.review.kind === "play" ? (
+                <PlayRows a={judged.advice} weMake={weMake} pick={judged.review.pick} />
+              ) : null}
+            </>
+          )}
+          {!after && options && a && (a.kind === "bid" ? <BidRows a={a} /> : <PlayRows a={a} weMake={weMake} />)}
+          {!after && !options && ph.kind === "bidding" && ph.turn !== localSeat && (
             <div className="text-[11px] opacity-60">Bid values appear on your turn.</div>
           )}
-          {!options && ph.kind === "playing" && ph.trump === null && ph.pitcher !== localSeat && (
+          {!after && !options && ph.kind === "playing" && ph.trump === null && ph.pitcher !== localSeat && (
             <div className="text-[11px] opacity-60">Card odds appear once trump is set.</div>
           )}
-          {a && a.kind === "play" && ph.kind === "playing" && a.ranges.length > 0 && (
+          {!after && a && a.kind === "play" && ph.kind === "playing" && a.ranges.length > 0 && (
             <div style={{ opacity: view.current ? 1 : 0.5 }}>
               <div className="text-[10px] uppercase tracking-wider opacity-60 mb-0.5">Who holds what</div>
               <Ranges a={a} state={state} localSeat={localSeat} />

@@ -1,4 +1,4 @@
-import { Card, PlayedCard, Rank, Seat, Suit } from "./types";
+import { Bid, Card, PlayedCard, Rank, Seat, Suit } from "./types";
 
 const RANK_ORDER = new Map<Rank, number>([
   [2, 0], [3, 1], [4, 2], [5, 3], [6, 4], [7, 5], [8, 6], [9, 7], [10, 8],
@@ -53,4 +53,19 @@ export function winnerOfTrick(cards: PlayedCard[], trump: Suit): Seat {
     if (rankValue(p.card.rank) > rankValue(best.card.rank)) best = p;
   }
   return best.seat;
+}
+
+// Bidding. Everyone must bid more than the bid that stands, except the dealer,
+// who speaks last and may take the pitch at that same number.
+export function standingBid(bids: Partial<Record<Seat, Bid>>): number {
+  let high = 0;
+  for (const b of Object.values(bids)) if (b !== "pass" && b > high) high = b;
+  return high; // 0 = nobody has bid
+}
+
+// The lowest number `seat` may bid now.
+export function lowestBid(bids: Partial<Record<Seat, Bid>>, seat: Seat, dealer: Seat): number {
+  const high = standingBid(bids);
+  if (high === 0) return 2;
+  return seat === dealer ? high : high + 1;
 }

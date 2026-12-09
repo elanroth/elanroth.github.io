@@ -73,16 +73,19 @@ export type SolverOpts = {
 // How often a bot's actual choice is the Medium rule's choice, when there is
 // a choice. Measured by scripts/hilojack-solverlab.ts --mode agree for the
 // three pure ways of choosing: the simple rules play the Medium card 62% of
-// the time and make the Medium bid 68%, the look-ahead 71% and 84%, and
+// the time and make the Medium bid 63%, the look-ahead 71% and 73%, and
 // counting cards is the Medium rule itself (0.97 is used, so one surprise
-// never rules a deal out). A level is a mix of those (skill.ts).
+// never rules a deal out). A level is a mix of those (skill.ts). The bid
+// figures were measured again once the dealer could take the bid as it stands
+// (they were 68% and 84%: the look-ahead now bids up more often, so that an
+// opposing dealer cannot take a 2 at 2).
 export function agreeFor(level: BotLevel): { play: number; bid: number } {
   const k = LEVELS[level];
   const count = (1 - k.slip) * (1 - k.look);
   const look = (1 - k.slip) * k.look;
   return {
     play: Math.min(0.97, k.slip * 0.62 + count + look * 0.71),
-    bid: Math.min(0.97, k.slip * 0.68 + count + look * 0.84),
+    bid: Math.min(0.97, k.slip * 0.63 + count + look * 0.73),
   };
 }
 
@@ -190,7 +193,9 @@ function auctionSeen(me: number, dealer: number, bids: KnownBids, score: ArrayLi
           holder: hSeat < 0 ? 0 : (hSeat & 1) === (j & 1) ? 1 : -1,
         },
         actual,
-        options: (forced ? 0 : 1) + Math.max(0, 5 - Math.max(2, high + 1) + 1),
+        // pass (unless stuck) and every number from the lowest it could bid:
+        // the dealer may take the bid as it stands, the others must beat it
+        options: (forced ? 0 : 1) + Math.max(0, 6 - (high < 2 ? 2 : j === dealer ? high : high + 1)),
       };
     }
     if (actual > high) {
@@ -281,7 +286,8 @@ function playCtx(state: GameState, seat: Seat, bids?: KnownBids): PlayCtx {
   for (let k = 1; k <= 4; k++) {
     const j = (dealer + k) & 3;
     if (j === obs.pitcher) after = true;
-    else if (known[j] < 0 && (after || obs.bid === 2)) known[j] = 0;
+    // (a dealer pitching at 2 may have taken it from an earlier bid of 2)
+    else if (known[j] < 0 && (after || (obs.bid === 2 && obs.pitcher !== dealer))) known[j] = 0;
   }
   return {
     obs,
@@ -685,7 +691,8 @@ export function solveBid(
 
   const options: number[] = [];
   if (!v.forced) options.push(0);
-  for (let b = Math.max(2, v.high + 1); b <= 5; b++) options.push(b);
+  // The dealer, bidding last, may take the bid at the number it stands at.
+  for (let b = v.high < 2 ? 2 : v.last ? v.high : v.high + 1; b <= 5; b++) options.push(b);
 
   // My two most promising trump suits (by the Medium bot's fitted chances).
   const ch = new Float64Array(5);
