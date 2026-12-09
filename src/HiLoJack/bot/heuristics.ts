@@ -62,10 +62,14 @@ export function pickBidWithReason(state: GameState, seat: Seat): Reasoned<Bid> {
   const priorNumeric = Object.values(priorBids).filter((b) => b !== "pass") as number[];
   const high = priorNumeric.length ? Math.max(...priorNumeric) : 1;
 
-  // Thresholds (conservative — v0 bots will rarely bid 4 or 5)
-  if (best >= 9 && high < 4) return { pick: 4, reason: `${desc} >= 9` };
-  if (best >= 7 && high < 3) return { pick: 3, reason: `${desc} >= 7` };
-  if (best >= 5 && high < 2) return { pick: 2, reason: `${desc} >= 5` };
+  // Thresholds (conservative — v0 bots will rarely bid 4 or 5). The dealer
+  // may take the bid at the number it stands at; everyone else must beat it.
+  const isDealer = seat === state.dealerSeat;
+  const can = (level: number) => (isDealer ? high <= level : high < level);
+  const call = (level: number) => (isDealer && high >= 2 ? high : level);
+  if (best >= 9 && can(4)) return { pick: call(4) as Bid, reason: `${desc} >= 9` };
+  if (best >= 7 && can(3)) return { pick: call(3) as Bid, reason: `${desc} >= 7` };
+  if (best >= 5 && can(2)) return { pick: call(2) as Bid, reason: `${desc} >= 5` };
   if (isDealerStuck) return { pick: 2, reason: `dealer stuck, forced 2 (${desc})` };
   if (best >= 5) return { pick: "pass", reason: `${desc} but high bid already ${high}` };
   return { pick: "pass", reason: `${desc} < 5` };

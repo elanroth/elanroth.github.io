@@ -329,10 +329,17 @@ describe("solver: bidding", () => {
     expect(val(weak, "pass")).toBeGreaterThan(val(weak, "4"));
   });
 
-  it("offers only bids above the standing one, and no pass to a stuck dealer", () => {
+  it("offers only bids above the standing one (the dealer: from the standing one), and no pass to a stuck dealer", () => {
     const s = biddingHand([c("H", "A"), c("H", "K"), c("H", "J"), c("H", 2), c("S", "A"), c("D", 10)]);
-    const over: GameState = { ...s, dealerSeat: "S", phase: { kind: "bidding", turn: "S", bids: { W: "pass", N: 3, E: "pass" } } };
+    const over: GameState = { ...s, dealerSeat: "W", phase: { kind: "bidding", turn: "S", bids: { N: 3, E: "pass" } } };
     expect(solveBid(over, "S", QUICK, makeRng(1)).options.map((o) => String(o.bid))).toEqual(["pass", "4", "5"]);
+    // The dealer may take the 3 at 3. An opponent holds it and this hand makes 3: taking beats passing.
+    const take: GameState = { ...s, dealerSeat: "S", phase: { kind: "bidding", turn: "S", bids: { W: 3, N: "pass", E: "pass" } } };
+    const taken = solveBid(take, "S", QUICK, makeRng(1));
+    expect(taken.options.map((o) => String(o.bid))).toEqual(["pass", "3", "4", "5"]);
+    expect(val(taken, "3")).toBeGreaterThan(val(taken, "pass"));
+    expect(val(taken, "3")).toBeGreaterThanOrEqual(val(taken, "4"));
+    expect(taken.options.find((o) => o.bid === 3)!.buys).toBe(1); // nobody bids after the dealer
     const stuck: GameState = { ...s, dealerSeat: "S", phase: { kind: "bidding", turn: "S", bids: { W: "pass", N: "pass", E: "pass" } } };
     expect(solveBid(stuck, "S", QUICK, makeRng(1)).options.map((o) => String(o.bid))).toEqual(["2", "3", "4", "5"]);
   });

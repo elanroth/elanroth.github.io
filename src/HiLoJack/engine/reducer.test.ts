@@ -3,7 +3,7 @@ import {
   BidAmount, Card, GameState, PlayedCard, Rank, Seat, Suit, TrickRecord, teamOf,
 } from "./types";
 import { initialState, reducer } from "./reducer";
-import { legalPlays, winnerOfTrick } from "./rules";
+import { legalPlays, lowestBid, standingBid, winnerOfTrick } from "./rules";
 import { computeDeltas, scoreHand } from "./scoring";
 
 // ----- test helpers -----
@@ -370,6 +370,68 @@ describe("HiLoJack engine — M1b bidding (16, 36, 38, 39)", () => {
     const next = reducer(st, { type: "BID", seat: "W", bid: "pass" });
     expect(next).not.toBe(st);
     if (next.phase.kind === "bidding") expect(next.phase.bids.W).toBe("pass");
+  });
+});
+
+describe("HiLoJack engine — the dealer may take the bid at the number it stands at", () => {
+  const auction = (dealer: Seat, first: Seat) => {
+    let st = initialState("g", 1);
+    st = joinAll(st);
+    return { ...st, dealerSeat: dealer, phase: { kind: "bidding", turn: first, bids: {} } } as GameState;
+  };
+
+  it("the dealer takes a 3 at 3 and pitches it", () => {
+    let st = auction("N", "E");
+    st = reducer(st, { type: "BID", seat: "E", bid: "pass" });
+    st = reducer(st, { type: "BID", seat: "S", bid: 3 });
+    st = reducer(st, { type: "BID", seat: "W", bid: "pass" });
+    st = reducer(st, { type: "BID", seat: "N", bid: 3 });
+    expect(st.phase.kind).toBe("playing");
+    if (st.phase.kind === "playing") {
+      expect(st.phase.pitcher).toBe("N");
+      expect(st.phase.bid).toBe(3);
+      expect(st.phase.trick.leader).toBe("N");
+    }
+  });
+
+  it("takes it from whoever holds it, partner or opponent, at any number up to 5", () => {
+    for (const [holder, n] of [["E", 2], ["S", 4], ["W", 5]] as [Seat, BidAmount][]) {
+      let st = auction("N", "E");
+      for (const seat of ["E", "S", "W"] as Seat[]) st = reducer(st, { type: "BID", seat, bid: seat === holder ? n : "pass" });
+      st = reducer(st, { type: "BID", seat: "N", bid: n });
+      expect(st.phase.kind).toBe("playing");
+      if (st.phase.kind === "playing") expect([st.phase.pitcher, st.phase.bid]).toEqual(["N", n]);
+    }
+  });
+
+  it("the dealer still may not bid under the standing bid, and may still pass or go higher", () => {
+    let st = auction("N", "E");
+    st = reducer(st, { type: "BID", seat: "E", bid: 3 });
+    st = reducer(st, { type: "BID", seat: "S", bid: "pass" });
+    st = reducer(st, { type: "BID", seat: "W", bid: "pass" });
+    expect(reducer(st, { type: "BID", seat: "N", bid: 2 })).toBe(st);
+    const passed = reducer(st, { type: "BID", seat: "N", bid: "pass" });
+    expect(passed.phase.kind === "playing" && passed.phase.pitcher).toBe("E");
+    const higher = reducer(st, { type: "BID", seat: "N", bid: 4 });
+    expect(higher.phase.kind === "playing" && [higher.phase.pitcher, higher.phase.bid]).toEqual(["N", 4]);
+  });
+
+  it("only the dealer: anyone else must still bid more", () => {
+    let st = auction("N", "E");
+    st = reducer(st, { type: "BID", seat: "E", bid: 3 });
+    expect(reducer(st, { type: "BID", seat: "S", bid: 3 })).toBe(st);
+    st = reducer(st, { type: "BID", seat: "S", bid: "pass" });
+    expect(reducer(st, { type: "BID", seat: "W", bid: 3 })).toBe(st);
+  });
+
+  it("lowestBid: 2 to open, one more than the standing bid, the standing bid itself for the dealer", () => {
+    expect(lowestBid({}, "E", "N")).toBe(2);
+    expect(lowestBid({ E: "pass", S: "pass", W: "pass" }, "N", "N")).toBe(2);
+    expect(lowestBid({ E: 3 }, "S", "N")).toBe(4);
+    expect(lowestBid({ E: 3, S: "pass", W: "pass" }, "N", "N")).toBe(3);
+    expect(lowestBid({ E: 2, S: 4, W: "pass" }, "N", "N")).toBe(4);
+    expect(standingBid({ E: 2, S: 4, W: "pass" })).toBe(4);
+    expect(standingBid({ E: "pass" })).toBe(0);
   });
 });
 

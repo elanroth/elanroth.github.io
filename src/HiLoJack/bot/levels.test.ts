@@ -446,9 +446,14 @@ describe("bidding by the chance of making it", () => {
   it("ace and one small trump is a bid of 2, not 3; a real hand bids 3 or more", () => {
     // The hand from the bug report: first to speak, it used to open 3.
     for (const level of ["medium", "hard"] as BotLevel[]) {
-      expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", level).bid).toBe(2);
       expect(bidOf(bidding(strong, {}, "E", "N"), "E", level).bid).toBeGreaterThanOrEqual(3);
     }
+    expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", "medium").bid).toBe(2);
+    // The look-ahead bot weighs one more thing: an opposing dealer may take a 2
+    // at 2, so with North dealing it is close between 2 and 3. Never more.
+    expect([2, 3]).toContain(bidOf(bidding(aceSix, {}, "E", "N"), "E", "hard").bid);
+    // With its own partner dealing there is nobody to take it away: 2.
+    expect(bidOf(bidding(aceSix, { S: "pass" }, "W", "E"), "W", "hard").bid).toBe(2);
     expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", "medium").reason).toMatch(/% to make 2/);
     // Over an opponent's 2 it would have to bid 3, and lets it go.
     expect(bidOf(bidding(aceSix, { W: 2 }, "N", "S"), "N", "medium").bid).toBe("pass");
@@ -460,6 +465,26 @@ describe("bidding by the chance of making it", () => {
     expect(east({ NS: 0, EW: 0 })).toBe("pass");
     expect(east({ NS: 19, EW: 3 })).not.toBe("pass"); // keep it from opponents who could go out
     expect(east({ NS: 3, EW: 19 })).not.toBe("pass"); // two more points wins it
+  });
+  it("the dealer takes the bid at the number it stands at when the hand can make it", () => {
+    // South deals; West (an opponent) holds a bid of 3. A-K-J-3 of spades makes 3.
+    for (const level of [1, 7, 10] as BotLevel[]) {
+      expect(bidOf(bidding(strong, { W: 3, N: "pass", E: "pass" }, "S", "S"), "S", level).bid).toBe(3);
+    }
+    // Not the dealer, the same hand would have to bid 4: the counting bot lets it go.
+    expect(bidOf(bidding(strong, { W: 3 }, "N", "S"), "N", 7).bid).not.toBe(3);
+    // Ace and one small trump takes an opponent's 2 at 2, and even their 3 (a
+    // coin flip to make, but better than letting them pitch it); not a 4.
+    expect(bidOf(bidding(aceSix, { W: 2, N: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe(2);
+    expect(bidOf(bidding(aceSix, { W: 3, N: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe(3);
+    expect(bidOf(bidding(aceSix, { W: 4, N: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe("pass");
+    // From its own partner it takes the bid only with a hand worth having it.
+    expect(bidOf(bidding(strong, { N: 3, W: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe(3);
+    expect(bidOf(bidding(junk, { N: 2, W: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe("pass");
+    // A hand with nothing leaves the bid where it is.
+    expect(bidOf(bidding(junk, { W: 2, N: "pass", E: "pass" }, "S", "S"), "S", 7).bid).toBe("pass");
+    // The fixed-rule bot: a hand worth 3 takes a 3 but does not raise for nothing.
+    expect(bidOf(bidding(strong, { W: 2, N: "pass", E: "pass" }, "S", "S"), "S", 1).bid).toBe(2);
   });
 });
 

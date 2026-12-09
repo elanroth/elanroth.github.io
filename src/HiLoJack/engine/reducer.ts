@@ -3,7 +3,7 @@ import {
   asBotLevel, cardEq, nextSeatCW, teamOf,
 } from "./types";
 import { newDeck, shuffle } from "./deck";
-import { legalPlays, winnerOfTrick } from "./rules";
+import { legalPlays, lowestBid, winnerOfTrick } from "./rules";
 import { computeDeltas, scoreHand } from "./scoring";
 
 export function initialState(gameId: string, seed: number): GameState {
@@ -121,10 +121,9 @@ export function reducer(state: GameState, action: Action): GameState {
         return state;
       }
 
-      // A non-pass bid must strictly exceed the current high non-pass bid.
-      const priorNumeric = Object.values(priorBids).filter((b) => b !== "pass") as BidAmount[];
-      const high = priorNumeric.length > 0 ? Math.max(...priorNumeric) : 1;
-      if (action.bid !== "pass" && action.bid <= high) return state;
+      // A bid must beat the bid that stands; the dealer, last to speak, may
+      // instead take it at that same number.
+      if (action.bid !== "pass" && action.bid < lowestBid(priorBids, action.seat, state.dealerSeat)) return state;
 
       const bids = { ...priorBids, [action.seat]: action.bid };
       if (Object.keys(bids).length < 4) {
@@ -146,9 +145,12 @@ export function reducer(state: GameState, action: Action): GameState {
         pitcher = state.dealerSeat;
         bidAmount = 2;
       } else {
+        // The highest bid pitches. A tie can only be the dealer taking it.
         numericEntries.sort((a, b) => b[1] - a[1]);
-        pitcher = numericEntries[0][0];
-        bidAmount = numericEntries[0][1];
+        const top = numericEntries[0][1];
+        const dealerBid = bids[state.dealerSeat];
+        pitcher = dealerBid === top ? state.dealerSeat : numericEntries[0][0];
+        bidAmount = top;
       }
 
       // Per house rule: pitcher's first card of the first trick BECOMES trump.

@@ -1,25 +1,47 @@
 import { useEffect, useRef, useState } from "react";
 import type { BotLevel, GameState, Seat } from "../engine/types";
-import { SEATS } from "../engine/types";
+import { SEATS, nextSeatCW } from "../engine/types";
 import type { Advice, KnownBids } from "../bot/solver";
 import type { SolveReply, SolveRequest } from "../bot/solver.worker";
 
-const PREF_KEY = "hilojack_solver"; // "1" | "0"; default off
+const PREF_KEY = "hilojack_solver"; // "off" | "before" | "after"; default off
 
-export function loadSolverPref(): boolean {
+// How the solver speaks: not at all, before you choose (a note on every bid and
+// card), or only after you have moved (was that the best move?).
+export type SolverMode = "off" | "before" | "after";
+
+// The stored setting. Before the three modes it was "1" (on) / "0" (off).
+export function parseSolverMode(raw: string | null): SolverMode {
+  if (raw === "before" || raw === "1") return "before";
+  if (raw === "after") return "after";
+  return "off";
+}
+
+export function loadSolverMode(): SolverMode {
   try {
-    return localStorage.getItem(PREF_KEY) === "1";
+    return parseSolverMode(localStorage.getItem(PREF_KEY));
   } catch {
-    return false;
+    return "off";
   }
 }
 
-export function saveSolverPref(on: boolean) {
+export function saveSolverMode(mode: SolverMode) {
   try {
-    localStorage.setItem(PREF_KEY, on ? "1" : "0");
+    localStorage.setItem(PREF_KEY, mode);
   } catch {
     /* ignore */
   }
+}
+
+// Is it `seat`'s turn to bid or play?
+export function isMyDecision(state: GameState, seat: Seat): boolean {
+  const ph = state.phase;
+  if (ph.kind === "bidding") return ph.turn === seat;
+  if (ph.kind !== "playing") return false;
+  const cards = ph.trick.cards;
+  if (cards.length >= 4) return false;
+  if (cards.length === 0) return ph.trick.leader === seat;
+  return nextSeatCW(cards[cards.length - 1].seat) === seat;
 }
 
 // A position, as far as the solver cares: it changes with every bid and every
@@ -45,25 +67,36 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
+export type SolverReply = { key: string; advice: Advice | null; done: boolean };
+
 export type SolverView = {
   advice: Advice | null; // the latest advice received
   current: boolean; // it is for the position on the table now
   thinking: boolean;
+  // The latest reply and the position it is about, which may be one already
+  // left behind (the "after" mode judges your move with it).
+  latest: SolverReply | null;
 };
 
-const NOTHING: SolverView = { advice: null, current: false, thinking: false };
+const NOTHING: SolverView = { advice: null, current: false, thinking: false, latest: null };
 
-// Asks the solver (in a worker) about each new position while `enabled`.
+// Asks the solver (in a worker) about each new position unless `mode` is off.
 // During the bidding it only speaks when it is `seat`'s turn; during the play
-// it keeps the card odds up to date after every card.
-export function useSolver(state: GameState, seat: Seat, bids: KnownBids, level: BotLevel, enabled: boolean): SolverView {
-  const [got, setGot] = useState<{ key: string; advice: Advice | null; done: boolean } | null>(null);
+// it keeps the card odds up to date after every card ("before"), or works
+// only on `seat`'s own turns ("after"). A position left behind is not
+// abandoned: the worker finishes it unless a new position needs it first.
+export function useSolver(state: GameState, seat: Seat, bids: KnownBids, level: BotLevel, mode: SolverMode): SolverView {
+  const enabled = mode !== "off";
+  const [got, setGot] = useState<SolverReply | null>(null);
   const worker = useRef<Worker | null>(null);
   const busy = useRef(false);
   const nextId = useRef(0);
 
   const wanted =
-    enabled && (state.phase.kind === "playing" || (state.phase.kind === "bidding" && state.phase.turn === seat));
+    enabled &&
+    (mode === "after"
+      ? isMyDecision(state, seat)
+      : state.phase.kind === "playing" || (state.phase.kind === "bidding" && state.phase.turn === seat));
   const key = wanted ? positionKey(state) : null;
   // The effect below must see the state that belongs to `key`, without
   // re-running when the state object changes but the position does not.
@@ -112,7 +145,7 @@ export function useSolver(state: GameState, seat: Seat, bids: KnownBids, level: 
     [],
   );
 
-  if (!enabled || !got) return key ? { advice: null, current: false, thinking: true } : NOTHING;
+  if (!enabled || !got) return key ? { advice: null, current: false, thinking: true, latest: null } : NOTHING;
   const current = got.key === key;
-  return { advice: got.advice, current, thinking: key !== null && (!current || !got.done) };
+  return { advice: got.advice, current, thinking: key !== null && (!current || !got.done), latest: got };
 }
