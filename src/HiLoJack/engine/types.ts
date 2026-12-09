@@ -13,10 +13,28 @@ export const SEATS: readonly Seat[] = ["N", "E", "S", "W"] as const;
 
 export type Bid = "pass" | 2 | 3 | 4 | 5;
 
-// How strong the computer players are. One setting for the whole table.
-export type BotLevel = "easy" | "medium" | "hard";
-export const BOT_LEVELS: readonly BotLevel[] = ["easy", "medium", "hard"] as const;
-export const DEFAULT_BOT_LEVEL: BotLevel = "medium";
+// How strong the computer players are, 1 (weakest) to 10. One setting for the
+// whole table. What each level does is in bot/skill.ts.
+export type BotLevel = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+export const BOT_LEVELS: readonly BotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+// Before the scale there were three named levels. Tables, saved games and
+// settings from then still hold the names; each maps to the level that plays
+// the same way (Hard: to the nearest, which is a little stronger).
+export type LegacyBotLevel = "easy" | "medium" | "hard";
+export const LEGACY_BOT_LEVEL: Record<LegacyBotLevel, BotLevel> = { easy: 1, medium: 7, hard: 10 };
+export const DEFAULT_BOT_LEVEL: BotLevel = 7;
+// A level from anything stored or received: a number 1..10, or an old name.
+export function asBotLevel(x: unknown): BotLevel | null {
+  if (typeof x === "number") return (BOT_LEVELS as readonly number[]).includes(x) ? (x as BotLevel) : null;
+  if (typeof x === "string") {
+    if (x in LEGACY_BOT_LEVEL) return LEGACY_BOT_LEVEL[x as LegacyBotLevel];
+    return /^\d+$/.test(x) ? asBotLevel(Number(x)) : null;
+  }
+  return null;
+}
+export function botLevelOf(state: { botLevel?: unknown }): BotLevel {
+  return asBotLevel(state.botLevel) ?? DEFAULT_BOT_LEVEL;
+}
 export type BidAmount = 2 | 3 | 4 | 5;
 
 export type PlayedCard = { seat: Seat; card: Card };
@@ -57,6 +75,7 @@ export type GameState = {
   score: Record<Team, number>;
   targetScore: 7 | 11 | 21;
   botLevel?: BotLevel;             // unset = DEFAULT_BOT_LEVEL (rooms made before levels existed)
+                                   // read it with botLevelOf(): a saved state may still hold an old name
   phase: Phase;
   dealerSeat: Seat;
   randomSeed: number;
@@ -70,7 +89,7 @@ export type Action =
   | { type: "PLAY_CARD"; seat: Seat; card: Card }
   | { type: "RESOLVE_TRICK" }
   | { type: "SCORE_HAND" }
-  | { type: "SET_OPTIONS"; targetScore?: 7 | 11 | 21; botLevel?: BotLevel }
+  | { type: "SET_OPTIONS"; targetScore?: 7 | 11 | 21; botLevel?: BotLevel | LegacyBotLevel } // old logs hold the names
   | { type: "LEAVE_SEAT"; seat: Seat; uid: string }
   // Hand a seat to someone else at any point in the game (online play: a bot
   // takes over a disconnected player's seat, or the player takes it back).

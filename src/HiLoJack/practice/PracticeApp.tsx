@@ -6,7 +6,7 @@ import { useViewport } from "../view/shared/useViewport";
 import { usePracticeGame } from "./usePracticeGame";
 import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
-import { BOT_LEVEL_LABEL, BotLevelPicker } from "../view/BotLevelPicker";
+import { BotLevelPicker } from "../view/BotLevelPicker";
 import { HLJ_HREF } from "../links";
 import { loadSolverPref, saveSolverPref, useSolver } from "./useSolver";
 import { SolverPanel, solverHints } from "../view/SolverPanel";
@@ -111,7 +111,7 @@ export function PracticeApp() {
         panel={
           <>
         <div className="text-[10px] uppercase tracking-widest opacity-70">
-          Single player · vs 3 {BOT_LEVEL_LABEL[game.botLevel].toLowerCase()} bots
+          Single player · level {game.botLevel} bots
         </div>
         <BotLevelPicker value={game.botLevel} onChange={game.setBotLevel} large={compact} />
         <div className={`font-mono ${small}`}>

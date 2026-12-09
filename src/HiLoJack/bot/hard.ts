@@ -89,7 +89,16 @@ function solve(s: Sim, team: number, alpha: number, beta: number): number {
   return best;
 }
 
-export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, opts: HardOpts = HARD_DEFAULTS): number {
+// `deals`: look ahead in these positions (every hand filled in, e.g. the
+// solver's likelyDeals) instead of dealing the unseen cards at random.
+export function hardCard(
+  obs: Sim,
+  me: number,
+  rand: () => number,
+  why?: Why,
+  opts: HardOpts = HARD_DEFAULTS,
+  deals?: Sim[],
+): number {
   const legal = movesOf(obs, me);
   // On lead, drop cards that another card of the same suit beats outright
   // (medium.ts dominatedLead): Jack from under my own Ace, Jack from Q-J.
@@ -107,9 +116,11 @@ export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, op
   const exact = left <= opts.exactAt;
   const pool = unseenCards(obs, me);
   const sums = new Float64Array(moves.length);
+  const given = deals && deals.length > 0 ? deals : null;
+  const W = given ? Math.min(opts.worlds, given.length) : opts.worlds;
 
-  for (let w = 0; w < opts.worlds; w++) {
-    const world = sampleWorld(obs, me, rand, pool);
+  for (let w = 0; w < W; w++) {
+    const world = given ? given[Math.floor((w * given.length) / W)] : sampleWorld(obs, me, rand, pool);
     for (let i = 0; i < moves.length; i++) {
       const s = cloneSim(world);
       play(s, me, moves[i]);
@@ -127,7 +138,7 @@ export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, op
   let second = -Infinity;
   for (let i = 0; i < moves.length; i++) {
     // A small nudge towards the rule-of-thumb card settles near-ties sensibly.
-    const v = sums[i] / opts.worlds + (moves[i] === prior ? 0.03 : 0);
+    const v = sums[i] / W + (moves[i] === prior ? 0.03 : 0);
     if (v > bv) {
       second = bv;
       bv = v;
@@ -140,7 +151,7 @@ export function hardCard(obs: Sim, me: number, rand: () => number, why?: Why, op
     const how = exact ? "searched every line" : "played ahead";
     const margin = second > -Infinity ? `, ${(bv - second).toFixed(2)} better than the next card` : "";
     const trump = obs.trump < 0 ? ` (makes ${suitGlyph((moves[bi] / 13) | 0)} trump)` : "";
-    why.reason = `${how} in ${opts.worlds} possible deals: ${cardText(moves[bi])}${trump}${margin}`;
+    why.reason = `${how} in ${W} ${given ? "likely" : "possible"} deals: ${cardText(moves[bi])}${trump}${margin}`;
   }
   return moves[bi];
 }

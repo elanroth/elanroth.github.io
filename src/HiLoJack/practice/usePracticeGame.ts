@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Action, BotLevel, GameState, Seat } from "../engine/types";
-import { DEFAULT_BOT_LEVEL, SEATS } from "../engine/types";
+import { SEATS, botLevelOf } from "../engine/types";
 import { loadBotLevelPref, saveBotLevelPref } from "../view/BotLevelPicker";
 import { reducer } from "../engine/reducer";
 import { GameLogger } from "../log/logger";
@@ -203,7 +203,7 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   // replayed with the game; the last choice is also remembered for new games.
   const applyPreferredLevel = useCallback(() => {
     const want = loadBotLevelPref();
-    if (want && want !== (stateRef.current.botLevel ?? DEFAULT_BOT_LEVEL)) {
+    if (want && want !== botLevelOf(stateRef.current)) {
       dispatchWith({ type: "SET_OPTIONS", botLevel: want });
     }
   }, [dispatchWith]);
@@ -211,7 +211,7 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   const setBotLevel = useCallback(
     (level: BotLevel) => {
       saveBotLevelPref(level);
-      if (level !== (stateRef.current.botLevel ?? DEFAULT_BOT_LEVEL)) {
+      if (level !== botLevelOf(stateRef.current)) {
         dispatchWith({ type: "SET_OPTIONS", botLevel: level });
       }
     },
@@ -349,6 +349,6 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   return {
     state, seed, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
     autoFinish, setAutoFinish, continueGame,
-    botLevel: state.botLevel ?? DEFAULT_BOT_LEVEL, setBotLevel, handBids,
+    botLevel: botLevelOf(state), setBotLevel, handBids,
   };
 }
