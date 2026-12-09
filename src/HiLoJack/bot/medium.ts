@@ -37,6 +37,18 @@ export const TUNE = {
   dealerTake: 1, // 0: play as if the dealer too had to bid one more
   takeOpp: -0.75, // from an opponent: better a thin pitch of ours than their sound one
   takePartner: 1.2, // from partner
+  // A bid made with an opposing dealer still to speak may be taken away at its
+  // own number. Measured at a table of counting bots (20,000 deals): such a
+  // dealer takes a standing 2 in 82% of hands, a 3 in 43%, a 4 in 3%.
+  guard: 1, // 0: bid as if nobody could take it; 1: weigh the measured chances
+  steal2: 0.82,
+  steal3: 0.43,
+  steal4: 0.03,
+  // What the hand is worth to us once the dealer has taken it. Measured, about
+  // -0.7 a hand; matches prefer a lower figure (51.3% of 20,000 games for -1.8
+  // against -0.7), since a taken bid also hands them the only way to go out.
+  stolen: -1.5,
+  guardMake: 0.4, // never bid up to a number less likely than this to be made
   jumpMake: 0.7, // bid above the minimum only if this likely to make it ...
   jumpEdge: 1.0, // ... and still this much better than passing
   jumpMake4: 0.9, // a jump to 4 only if nearly sure: a 3 is rarely overcalled
@@ -234,8 +246,14 @@ export type BidCtx = {
   them: number;
   target: number;
   holder: number; // who holds the best bid so far: 1 partner, -1 an opponent, 0 nobody
+  dealer: number; // who deals (and so bids last): 1 partner, -1 an opponent, 0 me or not known
 };
-const NO_CTX: BidCtx = { us: 0, them: 0, target: 21, holder: 0 };
+const NO_CTX: BidCtx = { us: 0, them: 0, target: 21, holder: 0, dealer: 0 };
+
+// Who deals, as `seat` sees it (seats 0..3, partners two apart).
+export function dealerFor(seat: number, dealer: number): number {
+  return seat === dealer ? 0 : (seat & 1) === (dealer & 1) ? 1 : -1;
+}
 
 const ch = new Float64Array(5);
 
@@ -328,9 +346,31 @@ export function mediumBid(
   } else if (forced) {
     bid = 2;
   }
+  // An opposing dealer can take my bid at its number, and takes a low one far
+  // more often. So weigh each number by the chance it is left to me: a 3 that
+  // usually stands can be worth more than a 2 that is usually taken.
+  let guarded = false;
+  if (bid && bid < 4 && !last && ctx.dealer < 0 && ctx.holder <= 0 && TUNE.guard > 0) {
+    const kept = (b: number) => {
+      const p = TUNE.guard * (b <= 2 ? TUNE.steal2 : b === 3 ? TUNE.steal3 : TUNE.steal4);
+      return (1 - p) * bidValue(b, ctx) + p * TUNE.stolen;
+    };
+    let top = kept(bid);
+    for (let b = bid + 1; b <= 4; b++) {
+      if (ch[b - 1] < TUNE.guardMake) break;
+      const v = kept(b);
+      if (v > top + 1e-9) {
+        top = v;
+        bid = b;
+        guarded = true;
+      }
+    }
+  }
   if (why) {
     const at = bid || open;
-    const d = `${suitGlyph(suit)} as trump: ${Math.round(100 * ch[at - 1])}% to make ${at}`;
+    const d = `${suitGlyph(suit)} as trump: ${Math.round(100 * ch[at - 1])}% to make ${at}${
+      guarded ? ", and the dealer could take a lower bid" : ""
+    }`;
     why.reason = bid
       ? forced && !(v0 > pass)
         ? `dealer is stuck, forced 2 (${d})`

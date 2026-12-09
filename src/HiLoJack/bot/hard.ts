@@ -15,7 +15,7 @@ import {
   type Sim, cardText, cloneSim, handOver, legalMasks, loBit, newSim, play, result, shuffleInPlace, suitGlyph, turnOf,
 } from "./sim";
 import { type BidView, sampleWorld, unseenCards } from "./observe";
-import { type BidCtx, type Why, TUNE, dominatedLead, estimateSuit, mediumBid, mediumCard } from "./medium";
+import { type BidCtx, type Why, TUNE, dealerFor, dominatedLead, estimateSuit, mediumBid, mediumCard } from "./medium";
 
 export type HardOpts = {
   worlds: number; // imagined deals per card decision
@@ -226,6 +226,7 @@ export function hardBid(v: BidView, rand: () => number, why?: Why, opts: HardOpt
     them: v.score[(j & 1) ^ 1],
     target: v.target,
     holder: holder < 0 ? 0 : (holder & 1) === (j & 1) ? 1 : -1,
+    dealer: dealerFor(j, dealer),
   });
 
   const sums = options.map(() => new Float64Array(trumps.length));

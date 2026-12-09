@@ -3,7 +3,7 @@ import { DEFAULT_BOT_LEVEL, asBotLevel, botLevelOf, partnerOf, teamOf } from "..
 import { legalPlays, rankValue } from "../engine/rules";
 import { idToCard, makeRng, seatIndex } from "./sim";
 import { observe, observeBidding } from "./observe";
-import { type Why, mediumBid, mediumCard } from "./medium";
+import { type Why, dealerFor, mediumBid, mediumCard } from "./medium";
 import { HARD_DEFAULTS, hardBid, hardCard } from "./hard";
 import { likelyDeals } from "./solver";
 import { LEVELS, type Skill } from "./skill";
@@ -289,6 +289,7 @@ export function pickActionWithSkill(
           them: view.score[(view.me & 1) ^ 1],
           target: view.target,
           holder: view.highSeat < 0 ? 0 : (view.highSeat & 1) === (view.me & 1) ? 1 : -1,
+          dealer: dealerFor(view.me, view.dealer),
         });
     return { action: { type: "BID", seat, bid: b === 0 ? "pass" : (b as Bid) }, reason: why.reason };
   }

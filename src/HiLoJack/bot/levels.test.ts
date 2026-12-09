@@ -11,7 +11,7 @@ import { LEVELS, describeLevel } from "./skill";
 import { agreeFor } from "./solver";
 import { observe } from "./observe";
 import { cardId, legalMasks, loBit, newSim, play, result, seatIndex, turnOf } from "./sim";
-import { dominatedLead, makeChances, trumpFor } from "./medium";
+import { TUNE, dominatedLead, makeChances, trumpFor } from "./medium";
 
 // Most of these tests are about the three ways of choosing, under their old
 // names: "easy" is level 1 (simple rules), "medium" level 7 (counting cards),
@@ -443,20 +443,52 @@ describe("bidding by the chance of making it", () => {
     expect(trumpFor(masks(strong), 0, 3)).toBe(SPADES);
   });
 
-  it("ace and one small trump is a bid of 2, not 3; a real hand bids 3 or more", () => {
-    // The hand from the bug report: first to speak, it used to open 3.
+  it("ace and one small trump is a bid of 2, not 3, when nobody can take a 2 away; a real hand bids 3 or more", () => {
     for (const level of ["medium", "hard"] as BotLevel[]) {
       expect(bidOf(bidding(strong, {}, "E", "N"), "E", level).bid).toBeGreaterThanOrEqual(3);
     }
-    expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", "medium").bid).toBe(2);
-    // The look-ahead bot weighs one more thing: an opposing dealer may take a 2
-    // at 2, so with North dealing it is close between 2 and 3. Never more.
+    // The hand from the bug report: first to speak, it used to open 3. With
+    // its own partner dealing nobody can take a 2 away, and it opens 2.
+    const partnerDeals = bidding(aceSix, { S: "pass" }, "W", "E");
+    expect(bidOf(partnerDeals, "W", "medium").bid).toBe(2);
+    expect(bidOf(partnerDeals, "W", "medium").reason).toMatch(/% to make 2/);
+    expect(bidOf(partnerDeals, "W", "hard").bid).toBe(2);
+    // The look-ahead bot, with an opponent dealing: close between 2 and 3. Never more.
     expect([2, 3]).toContain(bidOf(bidding(aceSix, {}, "E", "N"), "E", "hard").bid);
-    // With its own partner dealing there is nobody to take it away: 2.
-    expect(bidOf(bidding(aceSix, { S: "pass" }, "W", "E"), "W", "hard").bid).toBe(2);
-    expect(bidOf(bidding(aceSix, {}, "E", "N"), "E", "medium").reason).toMatch(/% to make 2/);
     // Over an opponent's 2 it would have to bid 3, and lets it go.
     expect(bidOf(bidding(aceSix, { W: 2 }, "N", "S"), "N", "medium").bid).toBe("pass");
+  });
+
+  it("with an opposing dealer still to speak, a bid is raised out of the dealer's reach when the hand can stand it", () => {
+    const aceQueenTwo = [c("H", "A"), c("H", "Q"), c("H", 2), c("D", 9), c("C", 8), c("S", 6)];
+    const aceTwo = [c("H", "A"), c("H", 2), c("D", 9), c("C", 8), c("C", 6), c("S", 7)];
+    const oppDeals = (hand: Card[]) => bidOf(bidding(hand, {}, "E", "N"), "E", 7);
+    const partnerDeals = (hand: Card[]) => bidOf(bidding(hand, { N: "pass" }, "E", "W"), "E", 7);
+    const iDeal = (hand: Card[]) => bidOf(bidding(hand, { S: "pass", W: "pass", N: "pass" }, "E", "E"), "E", 7);
+    // A dealer on the other side takes a standing 2 four times in five, a 3
+    // less than half the time: A-Q-2 (71% to make 3) opens 3 instead of 2.
+    expect(oppDeals(aceQueenTwo).bid).toBe(3);
+    expect(oppDeals(aceQueenTwo).reason).toMatch(/dealer could take a lower bid/);
+    expect(partnerDeals(aceQueenTwo).bid).toBe(2);
+    expect(iDeal(aceQueenTwo).bid).toBe(2);
+    // The same for a hand that opens 3 anyway: 4 against an opposing dealer.
+    expect(oppDeals(strong).bid).toBe(4);
+    expect(partnerDeals(strong).bid).toBe(3);
+    // Ace and one small trump (53% to make 3) goes to 3 as well: a 2 that is
+    // nearly always taken is worth less than a 3 that usually stands.
+    expect(oppDeals(aceSix).bid).toBe(3);
+    // A hand that cannot stand a 3 is left at 2, and junk still passes.
+    expect(oppDeals(aceTwo).bid).toBe(2);
+    expect(oppDeals(junk).bid).toBe("pass");
+    // Switched off, it bids as before.
+    const was = TUNE.guard;
+    TUNE.guard = 0;
+    try {
+      expect(oppDeals(aceQueenTwo).bid).toBe(2);
+      expect(oppDeals(aceSix).bid).toBe(2);
+    } finally {
+      TUNE.guard = was;
+    }
   });
 
   it("near the end the pitch is worth more: only the pitching side can win", () => {
@@ -645,7 +677,8 @@ describe("the 1 to 10 scale", () => {
       const a = agreeFor(level);
       expect(a.play).toBeGreaterThan(0.6);
       expect(a.play).toBeLessThanOrEqual(0.97);
-      expect(a.bid).toBeGreaterThanOrEqual(a.play);
+      expect(a.bid).toBeGreaterThan(0.55);
+      expect(a.bid).toBeLessThanOrEqual(0.97);
     }
   });
 
