@@ -9,9 +9,10 @@ import { useForgeTheme } from "../view/forgeTheme";
 import { RevealFooter, RevealView, useHandReveal } from "../view/reveal/HandReveal";
 import { BotLevelPicker } from "../view/BotLevelPicker";
 import { HLJ_HREF } from "../links";
-import { loadSolverMode, saveSolverMode, useSolver, type SolverMode } from "./useSolver";
+import { hasSolverChoice, loadSolverMode, saveSolverMode, useSolver, type SolverMode } from "./useSolver";
 import { useSolverReview } from "./useSolverReview";
 import { SolverPanel, solverHints } from "../view/SolverPanel";
+import { SolverPrompt } from "../view/SolverPrompt";
 
 // Opened from a home-screen icon? The icon keeps the URL it was added with,
 // ?seed= included, so honouring that seed would throw away the game in
@@ -36,10 +37,12 @@ function seedFromUrl(): number | null {
   return Number.isFinite(n) ? Math.floor(Math.abs(n)) >>> 0 : null;
 }
 
+// The Solver setting in the menu offers all three. The question a new game
+// opens with (SolverPrompt) offers only "after" and "off".
 const SOLVER_MODES: { mode: SolverMode; label: string; title: string }[] = [
   { mode: "off", label: "Off", title: "No solver" },
-  { mode: "before", label: "Before", title: "Shows what each bid and card is worth before you choose" },
-  { mode: "after", label: "After", title: "Stays quiet until you have moved, then shows whether it was the best move" },
+  { mode: "after", label: "After", title: "Stays quiet until you have moved, then says whether it was the best move" },
+  { mode: "before", label: "Before", title: "Shows everything: what each bid and card is worth before you choose, and who holds what" },
 ];
 
 // Single player: you (South) vs three bots, on this device only.
@@ -51,6 +54,25 @@ export function PracticeApp() {
   const reveal = useHandReveal(game.state, game.localSeat);
   const { compact } = useViewport();
   const [solverMode, setSolverMode] = useState<SolverMode>(loadSolverMode);
+  const chooseSolver = useCallback((mode: SolverMode) => {
+    setSolverMode(mode);
+    saveSolverMode(mode);
+  }, []);
+  // The question every new game opens with: should the solver say afterwards
+  // whether each move was right, or say nothing?
+  //   "open"  over a game that has just been dealt (or a first visit)
+  //   "new"   a New game button asked; the answer deals the new game
+  const [ask, setAsk] = useState<null | "open" | "new">(() => (game.startedFresh || !hasSolverChoice() ? "open" : null));
+  const askNewGame = useCallback(() => setAsk("new"), []);
+  const { newGame } = game;
+  const answer = useCallback(
+    (mode: SolverMode) => {
+      chooseSolver(mode);
+      if (ask === "new") newGame();
+      setAsk(null);
+    },
+    [ask, chooseSolver, newGame],
+  );
   const solver = useSolver(game.state, game.localSeat, game.handBids, game.botLevel, solverMode);
   // "Reveal after": every bid and card you make goes past the review first,
   // which notes it (and the position) before the game moves on.
@@ -74,6 +96,7 @@ export function PracticeApp() {
   // button has focus, so a focused button's own Space/Enter click isn't doubled).
   const { continueGame } = game;
   useEffect(() => {
+    if (ask) return; // the question is up: its own buttons take the keys
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== " " && e.key !== "Enter") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -85,7 +108,7 @@ export function PracticeApp() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [continueGame]);
+  }, [continueGame, ask]);
 
   return (
     <div className="fixed inset-0 overflow-hidden">
@@ -94,21 +117,14 @@ export function PracticeApp() {
         localSeat={game.localSeat}
         dispatch={dispatch}
         hideHandResult={reveal.visible}
-        onNewGame={() => game.newGame()}
+        onNewGame={askNewGame}
         hints={solverMode === "before" ? solverHints(solver) ?? {} : undefined}
         review={review.skin}
       />
-      {solverMode !== "off" && !reveal.visible && (
-        <SolverPanel
-          view={solver}
-          state={game.state}
-          localSeat={game.localSeat}
-          level={game.botLevel}
-          compact={compact}
-          mode={solverMode}
-          verdict={review.verdict}
-          checking={review.checking}
-        />
+      {/* Only "Before" gets the read-out box. "After" says its piece on the
+          table (the verdict line, the ring on your card) and nothing else. */}
+      {solverMode === "before" && !reveal.visible && (
+        <SolverPanel view={solver} state={game.state} localSeat={game.localSeat} level={game.botLevel} compact={compact} />
       )}
       {reveal.visible && reveal.model && (
         <div className="fixed inset-0 z-[55]">
@@ -125,11 +141,20 @@ export function PracticeApp() {
                 autoFinish={game.autoFinish}
                 onContinue={game.continueGame}
                 onClose={reveal.dismiss}
-                onNewGame={() => game.newGame()}
+                onNewGame={askNewGame}
               />
             }
           />
         </div>
+      )}
+
+      {ask && (
+        <SolverPrompt
+          current={solverMode}
+          theme={forgeTheme}
+          onChoose={answer}
+          onCancel={ask === "new" ? () => setAsk(null) : undefined}
+        />
       )}
 
       <GameChrome
@@ -151,7 +176,7 @@ export function PracticeApp() {
             (game.state.phase.kind === "gameOver" || (game.state.phase.kind === "scoring" && game.state.phase.applied) ? 0 : 1)}
         </div>
         <div className={`flex flex-wrap ${compact ? "gap-2" : "gap-1"}`}>
-          <button className={btn} onClick={() => game.newGame()} data-menu-close>New game</button>
+          <button className={btn} onClick={askNewGame} data-menu-close>New game</button>
           <button className={btn} onClick={game.redeal} title="Fresh shuffle of this hand" data-menu-close>Redeal</button>
           <button className={btn} onClick={game.replayHand} title="Same cards again from the deal" data-menu-close>Replay hand</button>
         </div>
@@ -175,10 +200,7 @@ export function PracticeApp() {
                 title={title}
                 aria-pressed={solverMode === mode}
                 data-testid={`hlj-solver-mode-${mode}`}
-                onClick={() => {
-                  setSolverMode(mode);
-                  saveSolverMode(mode);
-                }}
+                onClick={() => chooseSolver(mode)}
                 className={`${compact ? "px-3 py-2 text-sm min-w-[44px]" : "px-2 py-0.5 text-[11px]"} ${
                   i ? "border-l border-white/20" : ""
                 } ${solverMode === mode ? "bg-amber-400 text-slate-900 font-semibold" : "bg-white/10 text-white hover:bg-white/25"}`}
