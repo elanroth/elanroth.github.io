@@ -541,6 +541,10 @@ Append entries with an ISO date and the milestone code. Do not edit prior entrie
   - **Solver.** Assumed bid agreement measured again (`solverlab --mode agree`): simple rules make the counting bot's bid 58% of the time, the look-ahead 75% (were 63% and 73%). Bid predictions at a level 7 table (200 hands): making 3 predicted 55.0%, actual 55.8%.
   - **Solver panel.** "What do these numbers mean?" now says what ≈ is: a card as good as the best, less than a twentieth of a point behind.
   - Tests: +1 (the guard, by who deals; switched off it bids as before), and the ace-and-small test now states who deals. 254 in `src/HiLoJack` pass.
+- [x] **(2026-12-14) A new game asks about the solver; "After" shows no box.** Asked for by Elan.
+  - **The question.** Single player asks at the start of every game, "Should the solver tell you the right choice after each move?", with two answers only: "Tell me afterwards" (After) and "Don't tell me" (Off). It comes up over a game that has just been dealt (`PracticeGame.startedFresh`), on a first visit with no stored answer (`hasSolverChoice`), and from every "New game" button (the toolbar, game over, the hand reveal), where the answer deals the new game and Esc or a click outside keeps the game in progress. `view/SolverPrompt.tsx`.
+  - **The setting.** The Solver control in the menu still offers all three (Off / After / Before). Before is unchanged: a note on every bid and card, and the read-out box with "Who holds what".
+  - **The box.** `SolverPanel` now shows only in Before. In After the dark box beside the table is gone, header and all; the verdict is the line on the table, the ring on the card you played and the "best" tag in your hand, as before.
 
 ---
 

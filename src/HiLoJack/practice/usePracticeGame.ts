@@ -94,6 +94,7 @@ export type PracticeGame = {
   logger: GameLogger;
   dispatch: (a: Action) => void;
   newGame: (seed?: number) => void;
+  startedFresh: boolean; // opened on a newly dealt game, not a stored one
   redeal: () => void; // fresh shuffle of the current hand (score kept)
   replayHand: () => void; // same cards again from the start of the current hand
   autoFinish: boolean;
@@ -350,5 +351,6 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
     state, seed, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
     autoFinish, setAutoFinish, continueGame,
     botLevel: botLevelOf(state), setBotLevel, handBids,
+    startedFresh: initRef.current.fresh,
   };
 }

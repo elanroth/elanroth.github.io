@@ -25,6 +25,16 @@ export function loadSolverMode(): SolverMode {
   }
 }
 
+// Has the player ever answered? (The question a new game opens with, or the
+// Solver setting in the menu.) Until then the game asks.
+export function hasSolverChoice(): boolean {
+  try {
+    return localStorage.getItem(PREF_KEY) !== null;
+  } catch {
+    return true; // nowhere to keep an answer: don't ask on every visit
+  }
+}
+
 export function saveSolverMode(mode: SolverMode) {
   try {
     localStorage.setItem(PREF_KEY, mode);
