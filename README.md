@@ -5,6 +5,9 @@ Valid words courteous of
 
 For testing: `firebase emulators:start --only database`
 
+Private section (`/private`, my unlisted links, stored encrypted): see `src/Private/README.md`.
+Manage it with `npm run private -- --help`.
+
 Banagrams
 
 - Make zoomable by pinch
