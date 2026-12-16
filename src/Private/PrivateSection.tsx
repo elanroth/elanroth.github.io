@@ -249,12 +249,21 @@ function sameSite(url: string): boolean {
   }
 }
 
+/** %20 and the like, shown as plain characters. */
+function readable(path: string): string {
+  try {
+    return decodeURI(path);
+  } catch {
+    return path;
+  }
+}
+
 /** Where a link goes, for the right-hand column: the path on this site, the host elsewhere. */
 function placeOf(url: string): { text: string; external: boolean } {
-  if (url.startsWith("/") || url.startsWith("?")) return { text: url, external: false };
+  if (url.startsWith("/") || url.startsWith("?")) return { text: readable(url), external: false };
   try {
     const u = new URL(url);
-    if (u.origin === window.location.origin) return { text: `${u.pathname}${u.search}`, external: false };
+    if (u.origin === window.location.origin) return { text: readable(`${u.pathname}${u.search}`), external: false };
     return { text: u.host.replace(/^www\./, ""), external: true };
   } catch {
     return { text: url, external: true };
