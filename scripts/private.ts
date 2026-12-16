@@ -497,6 +497,8 @@ async function cmdCheck(a: Args) {
       const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) });
       void r.body?.cancel();
       if (r.status === 401 || r.status === 403) verdict = `${r.status} needs sign-in`;
+      // GitHub answers 404 for a private repo, so signed out we can't tell it from a deleted one.
+      else if (r.status === 404 && new URL(url).hostname === "github.com") verdict = "404 private or gone";
       else if (r.status === 404 || r.status === 410 || r.status >= 500) {
         verdict = `${r.status} DEAD`;
         dead++;
