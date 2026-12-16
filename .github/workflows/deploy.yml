@@ -49,12 +49,6 @@ jobs:
       - name: Build Formality under /formality/
         run: node .formality-source/scripts/build-pages.mjs --external-runtime --runtime "$GITHUB_WORKSPACE/.formality-runtime" --output "$GITHUB_WORKSPACE/build/formality"
 
-      # - name: Include budget app
-      #   run: |
-      #     mkdir -p build/budget
-      #     cp -R budget/* build/budget/
-
-
       - name: Stamp build
         run: echo "<!-- build $(date -u +%s) -->" >> build/index.html
 

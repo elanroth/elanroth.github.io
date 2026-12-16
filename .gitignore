@@ -23,3 +23,6 @@ __pycache__/
 *.sln
 *.sw?
 .claude/launch.json
+
+# Never in this public repo: exported account data
+/budget/
