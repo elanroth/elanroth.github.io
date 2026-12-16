@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Game from "./Banagrams/engine/Game";
 import { LobbyGate, type LobbyChoice } from "./Banagrams/engine/LobbyGate";
 import { LobbyWaitingRoom } from "./Banagrams/engine/LobbyWaitingRoom";
@@ -13,8 +13,12 @@ import { SongbookGame } from "./Guitar/SongbookGame";
 import { applyStrumBranding } from "./Guitar/strumBranding";
 import { HiLoJackApp } from "./HiLoJack/HiLoJackApp";
 import { TuringDegreesApp } from "./TuringDegrees/TuringDegreesApp";
+// Imported for its side effect too: it turns /private and device links into ?tab=private before initialNav reads the URL.
+import { privateDeviceRemembered } from "./Private/entry";
 
-type TabId = "home" | "about" | "cv" | "blog" | "games" | "anagrams" | "banagrams" | "seqnc" | "wordswords" | "guitar" | "hilojack" | "turing" | "god";
+const PrivateSection = React.lazy(() => import("./Private/PrivateSection"));
+
+type TabId = "home" | "about" | "cv" | "blog" | "games" | "anagrams" | "banagrams" | "seqnc" | "wordswords" | "guitar" | "hilojack" | "turing" | "god" | "private";
 type Tab = { id: TabId; label: string };
 type LinkItem = { label: string; url: string };
 type CurrentProject = { title: string; description: string; links?: LinkItem[] };
@@ -29,6 +33,10 @@ const TABS: Tab[] = [
   { id: "games", label: "Games" },
   { id: "god", label: "God" },
 ];
+
+// Not in TABS: the private tab gets a nav button only on a device that has unlocked it.
+const PRIVATE_TAB: Tab = { id: "private", label: "Private" };
+const initialPrivateNav = privateDeviceRemembered();
 
 const educationItems = [
   {
@@ -449,7 +457,7 @@ const initialNav = (() => {
         fullTuring: false,
       };
     }
-    if (t === "home" || t === "about" || t === "cv" || t === "blog" || t === "games" || t === "anagrams" || t === "banagrams" || t === "seqnc" || t === "wordswords" || t === "guitar" || t === "hilojack" || t === "turing") {
+    if (t === "home" || t === "about" || t === "cv" || t === "blog" || t === "games" || t === "anagrams" || t === "banagrams" || t === "seqnc" || t === "wordswords" || t === "guitar" || t === "hilojack" || t === "turing" || t === "private") {
       return {
         tab: t as TabId,
         fullBanagrams: full && t === "banagrams",
@@ -480,8 +488,9 @@ export default function App() {
   const [phase, setPhase] = useState<"waiting" | "game">("waiting");
   const [showInstructions, setShowInstructions] = useState(false);
   const [aboutSection, setAboutSection] = useState<AboutSectionId>("education");
+  const [privateNav, setPrivateNav] = useState<boolean>(initialPrivateNav);
 
-  const tabTitle = useMemo(() => TABS.find((t) => t.id === activeTab)?.label ?? "", [activeTab]);
+  const tabTitle = useMemo(() => (activeTab === "private" ? PRIVATE_TAB.label : TABS.find((t) => t.id === activeTab)?.label ?? ""), [activeTab]);
 
   useEffect(() => {
     if (choice?.skipWaiting) {
@@ -492,6 +501,14 @@ export default function App() {
     if (activeTab === "about") {
       setAboutSection("education");
     }
+  }, [activeTab]);
+  useEffect(() => {
+    if (activeTab !== "private") return;
+    const robots = document.createElement("meta");
+    robots.name = "robots";
+    robots.content = "noindex";
+    document.head.appendChild(robots);
+    return () => robots.remove();
   }, [activeTab]);
   useEffect(() => {
     if (fullGuitar && activeTab === "guitar") {
@@ -604,6 +621,9 @@ export default function App() {
                 }}
               />
             ))}
+            {privateNav && (
+              <TabButton tab={PRIVATE_TAB} active={activeTab === "private"} onClick={() => setActiveTab("private")} />
+            )}
           </nav>
         </div>
       </header>
@@ -774,6 +794,12 @@ export default function App() {
               Drop a PDF link here or add bullet highlights. This keeps the site light without extra UI.
             </p>
           </section>
+        )}
+
+        {activeTab === "private" && (
+          <Suspense fallback={null}>
+            <PrivateSection onUnlockChange={setPrivateNav} />
+          </Suspense>
         )}
 
         {activeTab === "games" && (
