@@ -71,6 +71,7 @@ Notes:
 - `export` writes the list unencrypted. Delete the file when done and never commit it.
 - `check` fetches every link from `https://elanroth.github.io` (or `--base`). 401 and 403 count as
   "needs sign-in". 404, 410, 5xx and network errors count as dead, and it exits 1.
+  A 404 from github.com is only reported ("private or gone"): GitHub hides private repos that way.
   The page also marks same-site links that answer 404 with a small "missing" tag.
 - `open` and `qr` take `--base http://localhost:5173` to enrol a dev server.
 
