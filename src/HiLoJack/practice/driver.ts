@@ -79,6 +79,43 @@ export function replayPractice(seed: number, events: PracticeEvent[], human: Sea
   return events.reduce(applyEvent, setupPractice(seed, human));
 }
 
+// "Redeal" (reseed: a new shuffle seed) and "Replay hand" (reseed: null):
+// throw away the hand in progress and go back to just before its deal. Returns
+// where the events are cut, the events added after the cut, the resulting
+// event list and state (the caller then deals with START_HAND), or null if no
+// hand has been dealt yet. A bot level set during the dropped hand is kept.
+export function rewindPlan(
+  events: readonly PracticeEvent[],
+  seed: number,
+  level: GameState["botLevel"],
+  reseed: number | null,
+  human: Seat = HUMAN_SEAT,
+): { cut: number; extra: PracticeEvent[]; events: PracticeEvent[]; state: GameState } | null {
+  let i = -1;
+  for (let k = events.length - 1; k >= 0; k--) {
+    const e = events[k];
+    if ("action" in e && e.action.type === "START_HAND") {
+      i = k;
+      break;
+    }
+  }
+  if (i < 0) return null;
+  const base = events.slice(0, i);
+  const extra: PracticeEvent[] = [];
+  let state = base.reduce(applyEvent, setupPractice(seed, human));
+  if (reseed !== null) {
+    const ev: PracticeEvent = { reseed };
+    extra.push(ev);
+    state = applyEvent(state, ev);
+  }
+  if (level && level !== state.botLevel) {
+    const ev: PracticeEvent = { action: { type: "SET_OPTIONS", botLevel: level } };
+    extra.push(ev);
+    state = applyEvent(state, ev);
+  }
+  return { cut: i, extra, events: base.concat(extra), state };
+}
+
 export type PracticeStep = {
   action: Action;
   reason?: string;
@@ -163,7 +200,7 @@ export function runPracticeGame(
   const events: PracticeEvent[] = [];
   let rejections = 0;
   let steps = 0;
-  logger.info(`practice game — seed ${seed}; auto-finish tricks ${settings.autoFinish ? "on" : "off"}`);
+  logger.info(`game — seed ${seed}; auto-finish tricks ${settings.autoFinish ? "on" : "off"}`);
   while (steps < maxSteps && state.phase.kind !== "gameOver") {
     const auto = practiceStep(state, human, settings);
     let action: Action | null = auto?.action ?? null;

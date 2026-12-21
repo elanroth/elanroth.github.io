@@ -6,12 +6,15 @@ import { reducer } from "../engine/reducer";
 import { GameLogger } from "../log/logger";
 import { handNo, trickNo } from "../log/describe";
 import {
-  HUMAN_SEAT, type PracticeEvent, applyEvent, continueAction, practiceNamer, practiceStep,
-  randomSeed, replayPractice, setupPractice,
+  HUMAN_SEAT, type PracticeEvent, continueAction, practiceNamer, practiceStep,
+  randomSeed, replayPractice, rewindPlan, setupPractice,
 } from "./driver";
+import { type GameRecord, eventsFromJournal } from "../history/record";
+import { LOG_KEY, defaultKV, readSlot, recordFromSlot } from "../history/slot";
+import { SoloRecorder, newRecord } from "../history/recorder";
+import { openHistoryStore } from "../history/store";
+import { archiveRecord, deviceWho, historySync } from "../history";
 
-const STATE_KEY = "hilojack_practice_v1";
-const LOG_KEY = "hilojack_practice_log_v1";
 const AUTO_KEY = "hilojack_practice_autofinish"; // "1" | "0"; default off
 
 function loadAutoFinish(): boolean {
@@ -22,36 +25,18 @@ function loadAutoFinish(): boolean {
   }
 }
 
-type Stored = { v: 1; seed: number; events: PracticeEvent[] };
-
-function loadStored(): Stored | null {
-  try {
-    const raw = localStorage.getItem(STATE_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as Stored;
-    if (p && p.v === 1 && typeof p.seed === "number" && Array.isArray(p.events)) return p;
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
-
-function saveStored(s: Stored) {
-  try {
-    localStorage.setItem(STATE_KEY, JSON.stringify(s));
-  } catch {
-    /* ignore */
-  }
-}
+// The game in progress lives in the localStorage slot (history/slot.ts), which
+// resuming reads synchronously; every game is also kept for good in the
+// device store and uploaded (history/).
 
 // What the main page needs to know about the single-player game left on this
 // device, to offer "Resume game" next to "Start new game".
-export type SavedPractice = { us: number; them: number; target: number; hand: number };
+export type SavedPractice = { us: number; them: number; target: number; hand: number; id: string | null };
 
 // null when there is nothing worth resuming: no saved game, a finished one, or
 // one where you have not made a move yet.
 export function savedPractice(): SavedPractice | null {
-  const stored = loadStored();
+  const stored = readSlot(defaultKV());
   if (!stored) return null;
   try {
     const st = replayPractice(stored.seed, stored.events);
@@ -61,19 +46,24 @@ export function savedPractice(): SavedPractice | null {
     );
     if (!youMoved && st.handsPlayed === 0) return null;
     const between = st.phase.kind === "scoring" && st.phase.applied;
-    return { us: st.score.NS, them: st.score.EW, target: st.targetScore, hand: st.handsPlayed + (between ? 0 : 1) };
+    return {
+      us: st.score.NS, them: st.score.EW, target: st.targetScore, hand: st.handsPlayed + (between ? 0 : 1),
+      id: stored.id ?? null,
+    };
   } catch {
     return null;
   }
 }
 
-// "Start new game" from the main page: forget the saved game, so single
-// player deals a fresh one when it opens.
-export function clearSavedPractice() {
+// "Start new game" from the main page opens single player with &new=1: the
+// game in the slot is kept (it is a saved game like any other) and a fresh one
+// is dealt. The flag is read once and taken out of the address, so a reload
+// or a Home Screen icon added afterwards resumes instead.
+function newGameRequested(): boolean {
   try {
-    localStorage.removeItem(STATE_KEY);
+    return new URLSearchParams(window.location.search).get("new") === "1";
   } catch {
-    /* ignore */
+    return false;
   }
 }
 
@@ -81,6 +71,7 @@ function setUrlSeed(seed: number) {
   try {
     const url = new URL(window.location.href);
     url.searchParams.set("seed", String(seed));
+    url.searchParams.delete("new");
     window.history.replaceState(null, "", url.toString());
   } catch {
     /* ignore */
@@ -90,6 +81,7 @@ function setUrlSeed(seed: number) {
 export type PracticeGame = {
   state: GameState;
   seed: number;
+  recordId: string; // this game in Past games (history/)
   localSeat: Seat;
   logger: GameLogger;
   dispatch: (a: Action) => void;
@@ -126,16 +118,47 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   }
   const logger = loggerRef.current;
 
-  // Decide on mount: resume the stored game or start a fresh one.
-  const initRef = useRef<{ seed: number; events: PracticeEvent[]; fresh: boolean } | null>(null);
+  // Decide on mount: resume the stored game or start a fresh one. Either way
+  // the game is a record (history/record.ts) that the recorder keeps.
+  const initRef = useRef<{
+    seed: number;
+    events: PracticeEvent[];
+    fresh: boolean;
+    record: GameRecord;
+    previous: GameRecord | null; // the slot's game, when a new one replaces it
+  } | null>(null);
   if (!initRef.current) {
-    const stored = loadStored();
-    if (stored && (seedParam === null || stored.seed === seedParam)) {
-      initRef.current = { seed: stored.seed, events: stored.events, fresh: false };
+    const who = deviceWho();
+    let current: GameRecord | null = null;
+    try {
+      current = recordFromSlot(defaultKV(), who, Date.now(), logger.getEntries());
+    } catch (e) {
+      console.warn("[hilojack history] could not read the game in progress", e);
+    }
+    if (current && !newGameRequested() && (seedParam === null || current.seed === seedParam)) {
+      initRef.current = {
+        seed: current.seed, events: eventsFromJournal(current.journal), fresh: false, record: current, previous: null,
+      };
     } else {
-      initRef.current = { seed: seedParam ?? randomSeed(), events: [], fresh: true };
+      const s = seedParam ?? randomSeed();
+      initRef.current = { seed: s, events: [], fresh: true, record: newRecord(s, who, Date.now()), previous: current };
     }
   }
+
+  const recorderRef = useRef<SoloRecorder | null>(null);
+  if (!recorderRef.current) {
+    recorderRef.current = new SoloRecorder(
+      {
+        ls: defaultKV(),
+        store: openHistoryStore,
+        sync: historySync(),
+        onError: (e) => console.warn("[hilojack history]", e),
+      },
+      initRef.current.record,
+    );
+  }
+  const recorder = recorderRef.current;
+  const [recordId, setRecordId] = useState(recorder.id);
 
   const seedRef = useRef(initRef.current.seed);
   const eventsRef = useRef<PracticeEvent[]>(initRef.current.events);
@@ -143,23 +166,34 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   const [state, setState] = useState<GameState>(stateRef.current);
   const [seed, setSeed] = useState(seedRef.current);
 
-  const persist = useCallback(() => {
-    saveStored({ v: 1, seed: seedRef.current, events: eventsRef.current });
-  }, []);
+  // Every log line goes into the record too (before the boot effect logs).
+  useEffect(() => logger.subscribeEntries((e) => recorder.addLog(e)), [logger, recorder]);
 
-  const commit = useCallback(
-    (next: GameState) => {
-      stateRef.current = next;
-      setState(next);
-      persist();
-    },
-    [persist],
-  );
+  // Page hidden or closed (the Home Screen app swiped away): write it all now.
+  useEffect(() => {
+    const flush = () => recorder.flushUrgent();
+    const onVis = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", flush);
+      void recorder.saveNow(true);
+      recorder.dispose();
+    };
+  }, [recorder]);
+
+  const commit = useCallback((next: GameState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
 
   const announce = useCallback(
     (s: number) => {
       logger.info(
-        `practice game — seed ${s} (replay: ?tab=hilojack&full=1&seed=${s}); auto-finish tricks ${autoRef.current ? "on" : "off"}`,
+        `new game — seed ${s} (replay: ?tab=hilojack&full=1&seed=${s}); auto-finish tricks ${autoRef.current ? "on" : "off"}`,
       );
     },
     [logger],
@@ -174,13 +208,15 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
     bootedRef.current = true;
     const init = initRef.current!;
     if (init.fresh) {
+      void archiveRecord(init.previous); // the game this one replaces stays in Past games
       logger.clear();
       announce(init.seed);
+      recorder.writeSlot(eventsRef.current);
       applyPreferredLevel();
-      persist();
     } else {
       const h = handNo(stateRef.current);
-      logger.info(`resumed practice game — seed ${init.seed}, ${init.events.length} events replayed`, h, trickNo(stateRef.current));
+      logger.info(`resumed game — seed ${init.seed}, ${init.events.length} events replayed`, h, trickNo(stateRef.current));
+      void recorder.saveNow(false);
     }
     setUrlSeed(init.seed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -192,10 +228,12 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
       const next = reducer(prev, action);
       logger.record(prev, action, next, { namer, reason });
       if (next === prev) return;
-      eventsRef.current = eventsRef.current.concat([{ action }]);
+      const ev: PracticeEvent = { action };
+      eventsRef.current = eventsRef.current.concat([ev]);
+      recorder.append(ev, eventsRef.current, { final: next.phase.kind === "gameOver" });
       commit(next);
     },
-    [commit, namer, logger],
+    [commit, namer, logger, recorder],
   );
 
   const dispatch = useCallback((a: Action) => dispatchWith(a), [dispatchWith]);
@@ -256,52 +294,42 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   const newGame = useCallback(
     (s?: number) => {
       const ns = s ?? randomSeed();
+      // The finished-with game is saved and uploaded; recording moves on.
+      void recorder.switchTo(newRecord(ns, deviceWho(), Date.now()));
+      setRecordId(recorder.id);
       seedRef.current = ns;
       eventsRef.current = [];
       setSeed(ns);
       logger.clear();
       announce(ns);
       setUrlSeed(ns);
+      recorder.writeSlot([]);
       commit(setupPractice(ns));
       applyPreferredLevel();
     },
-    [announce, commit, logger, applyPreferredLevel],
+    [announce, commit, logger, applyPreferredLevel, recorder],
   );
 
   const rewindHand = useCallback(
     (reshuffle: boolean) => {
-      const evs = eventsRef.current;
-      let i = -1;
-      for (let k = evs.length - 1; k >= 0; k--) {
-        const e = evs[k];
-        if ("action" in e && e.action.type === "START_HAND") {
-          i = k;
-          break;
-        }
-      }
-      if (i < 0) return;
-      const base = evs.slice(0, i);
+      const rs = reshuffle ? randomSeed() : null;
+      // A level change made during this hand would be cut off with it: the plan keeps it.
+      const plan = rewindPlan(eventsRef.current, seedRef.current, stateRef.current.botLevel, rs);
+      if (!plan) return;
       const h = handNo(stateRef.current);
-      if (reshuffle) {
-        const rs = randomSeed();
-        base.push({ reseed: rs });
+      if (rs !== null) {
         logger.info(`REDEAL hand ${h}: new shuffle (game seed now ${rs}; ?seed= no longer reproduces this hand)`, h);
       } else {
         logger.info(`REPLAY hand ${h}: same cards from the deal`, h);
       }
-      // A level change made during this hand would be cut off with it: keep it.
-      const level = stateRef.current.botLevel;
-      let pre = base.reduce(applyEvent, setupPractice(seedRef.current));
-      if (level && level !== pre.botLevel) {
-        const ev: PracticeEvent = { action: { type: "SET_OPTIONS", botLevel: level } };
-        base.push(ev);
-        pre = applyEvent(pre, ev);
-      }
-      eventsRef.current = base;
-      stateRef.current = pre;
+      // The record keeps the dropped moves: a cut, then the new events.
+      recorder.cut(plan.cut);
+      for (const ev of plan.extra) recorder.append(ev, plan.events);
+      eventsRef.current = plan.events;
+      stateRef.current = plan.state;
       dispatchWith({ type: "START_HAND" });
     },
-    [dispatchWith, logger],
+    [dispatchWith, logger, recorder],
   );
 
   const redeal = useCallback(() => rewindHand(true), [rewindHand]);
@@ -319,6 +347,19 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
       get seed() {
         return seedRef.current;
       },
+      get recordId() {
+        return recorder.id;
+      },
+      get record() {
+        return recorder.record;
+      },
+      history: {
+        list: async () => (await openHistoryStore()).list(),
+        get: async (id: string) => (await openHistoryStore()).get(id),
+        save: () => recorder.saveNow(true),
+        syncAll: () => historySync().syncAll(),
+        store: async () => (await openHistoryStore()).kind,
+      },
       dispatch,
       logText: (hand?: number) => logger.toText(hand ?? null),
       newGame,
@@ -332,7 +373,7 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
     return () => {
       if (window.__hlj === api) delete window.__hlj;
     };
-  }, [dispatch, logger, newGame, redeal, replayHand, continueGame, setAutoFinish, setBotLevel]);
+  }, [dispatch, logger, newGame, redeal, replayHand, continueGame, setAutoFinish, setBotLevel, recorder]);
 
   const handBids = useMemo(() => {
     const out = [-1, -1, -1, -1];
@@ -348,7 +389,7 @@ export function usePracticeGame(seedParam: number | null): PracticeGame {
   }, [state]);
 
   return {
-    state, seed, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
+    state, seed, recordId, localSeat: HUMAN_SEAT, logger, dispatch, newGame, redeal, replayHand,
     autoFinish, setAutoFinish, continueGame,
     botLevel: botLevelOf(state), setBotLevel, handBids,
     startedFresh: initRef.current.fresh,

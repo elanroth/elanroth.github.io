@@ -4,7 +4,7 @@ import { MAIN_LOBBY, subscribeLobbyCount } from "./controller/rtdb";
 import { FORGE_CSS, useForgeFonts } from "./view/SkinB_Forge";
 import { useForgeTheme } from "./view/forgeTheme";
 import { SettingsButton } from "./view/SkinPicker";
-import { clearSavedPractice, savedPractice } from "./practice/usePracticeGame";
+import { savedPractice } from "./practice/usePracticeGame";
 
 const choice: CSSProperties = {
   display: "flex",
@@ -21,7 +21,8 @@ const choice: CSSProperties = {
 const choiceTitle: CSSProperties = { fontFamily: "var(--serif)", fontWeight: 700, fontSize: 22, lineHeight: 1.15 };
 const choiceText: CSSProperties = { fontFamily: "var(--serif)", fontSize: 15, color: "var(--muted)" };
 
-// The front door: play alone against bots, or sit down at the shared table.
+// The front door: play alone against bots, sit down at the shared table, or
+// look back at past games.
 export function StartMenu() {
   const [theme] = useForgeTheme();
   useForgeFonts();
@@ -32,10 +33,8 @@ export function StartMenu() {
   // A single-player game in progress on this device: ask before going in.
   const saved = useMemo(savedPractice, []);
   const [soloOpen, setSoloOpen] = useState(false);
-  const startNew = () => {
-    clearSavedPractice();
-    window.location.assign(HLJ_HREF.solo);
-  };
+  // The game in progress is not thrown away: it stays in Past games.
+  const startNew = () => window.location.assign(HLJ_HREF.soloNew);
 
   const hereLine =
     here === undefined
@@ -94,7 +93,7 @@ export function StartMenu() {
                 </div>
               ) : (
                 // Nothing to resume (or the last game is over): straight into a new one.
-                <a href={HLJ_HREF.solo} onClick={clearSavedPractice} style={choice} data-testid="hlj-menu-solo">
+                <a href={HLJ_HREF.soloNew} style={choice} data-testid="hlj-menu-solo">
                   <span style={choiceTitle}>Single player</span>
                   <span style={choiceText}>You and three bots. Starts right away.</span>
                 </a>
@@ -110,6 +109,10 @@ export function StartMenu() {
                     {hereLine}
                   </span>
                 )}
+              </a>
+              <a href={HLJ_HREF.history} style={choice} data-testid="hlj-menu-history">
+                <span style={choiceTitle}>Past games</span>
+                <span style={choiceText}>Every game you have played on this device, with its full log.</span>
               </a>
             </div>
           </div>
