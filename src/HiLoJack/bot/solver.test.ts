@@ -7,7 +7,7 @@ import { mediumCard } from "./medium";
 import {
   type Sim, cloneSim, handOver, legalMasks, loBit, makeRng, newSim, play, result, seatIndex, shuffleInPlace, turnOf,
 } from "./sim";
-import { decode, exactValue, exactValues } from "./exact";
+import { decode, exactValue, exactValues, setUseTable } from "./exact";
 import { type KnownBids, believability, solve, solveBid, solvePlay, solverOpts } from "./solver";
 import { positionKey } from "../practice/useSolver";
 
@@ -153,6 +153,27 @@ describe("exact play of a known deal", () => {
         expect(vals[i], `deal ${g}, card ${m}`).toBe(brute(k, team));
       });
       expect(exactValue(s, team)).toBe(brute(s, team));
+    }
+  });
+
+  it("the transposition table changes nothing but the speed, from the first card on", () => {
+    const rand = makeRng(23);
+    for (let g = 0; g < 40; g++) {
+      const s = randomDeal(rand, 2 + ((rand() * 4) | 0), [(rand() * 21) | 0, (rand() * 21) | 0]);
+      const played = (rand() * 9) | 0; // 0: the opening lead, trump not yet set
+      for (let i = 0; i < played; i++) play(s, turnOf(s), mediumCard(s, turnOf(s)));
+      const team = (rand() * 2) | 0;
+      const moves = movesOf(s, turnOf(s));
+      const withTable: number[] = [];
+      const without: number[] = [];
+      exactValues(s, team, moves, withTable);
+      setUseTable(false);
+      try {
+        exactValues(s, team, moves, without);
+      } finally {
+        setUseTable(true);
+      }
+      expect(withTable, `deal ${g}`).toEqual(without);
     }
   });
 

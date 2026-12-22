@@ -552,7 +552,7 @@ describe("the table's bot level", () => {
     };
     expect(at("easy")).toEqual(c("H", 4));
     expect(at("medium")).toEqual(c("H", 10));
-    expect(at(undefined)).toEqual(c("H", 10)); // unset means medium
+    expect(at(undefined)).toEqual(c("H", 10)); // unset means the default, level 10
     expect(at("hard")).toEqual(c("H", 10));
   });
 });

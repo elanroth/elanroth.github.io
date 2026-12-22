@@ -13,18 +13,34 @@
 //          --ta / --tb "jumpMake=0.6,pip=0.04"  try other Medium constants for one team
 //                      (e.g. --tb "topFirst=0" plays the old lead habits)
 //          --ha / --hb "worlds=80,bidWorlds=96" try other Hard settings for one team
+//          --adir / --bdir PATH  play one team with the bots of another checkout (its
+//                      PATH/src/HiLoJack/bot/*), e.g. the code before a change, so old
+//                      and new meet on the same deals in one process
+//
+// Besides games won (with a 95% interval) it reports points a hand for A minus
+// B on the same deals: per round (one deal, or one game, played both ways) the
+// mean of A's net score change a hand, with a 95% interval over rounds.
 
 import type { Action, BotLevel, GameState, Seat } from "../src/HiLoJack/engine/types";
 import { SEATS, teamOf } from "../src/HiLoJack/engine/types";
 import { initialState, reducer } from "../src/HiLoJack/engine/reducer";
-import { pickActionAtLevel, pickActionWithSkill } from "../src/HiLoJack/bot/heuristics";
+import * as heuristics from "../src/HiLoJack/bot/heuristics";
+import * as medium from "../src/HiLoJack/bot/medium";
+import * as hard from "../src/HiLoJack/bot/hard";
 import { parseSkill } from "../src/HiLoJack/bot/skill";
-import { TUNE } from "../src/HiLoJack/bot/medium";
-import { HARD_DEFAULTS } from "../src/HiLoJack/bot/hard";
 
 function arg(name: string, dflt: string): string {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
+}
+
+type Bots = { h: typeof heuristics; TUNE: Record<string, number>; HARD: Record<string, number> };
+async function botsFrom(dir: string): Promise<Bots> {
+  if (!dir) return { h: heuristics, TUNE: medium.TUNE as unknown as Record<string, number>, HARD: hard.HARD_DEFAULTS as unknown as Record<string, number> };
+  const h = await import(`${dir}/src/HiLoJack/bot/heuristics.ts`);
+  const m = await import(`${dir}/src/HiLoJack/bot/medium.ts`);
+  const k = await import(`${dir}/src/HiLoJack/bot/hard.ts`);
+  return { h, TUNE: m.TUNE, HARD: k.HARD_DEFAULTS };
 }
 
 const A = arg("a", "medium") as BotLevel;
@@ -34,29 +50,20 @@ const TARGET = Number(arg("target", "21")) as 7 | 11 | 21;
 const SEED = Number(arg("seed", "1"));
 const HANDS = Number(arg("hands", "0"));
 
-// Per-team overrides of the Medium bot's constants, for tuning experiments.
-const BASE_TUNE = { ...TUNE };
-function parseTune(spec: string): Partial<typeof TUNE> {
+// Per-team overrides of the Medium bot's constants and the Hard bot's
+// settings, for tuning experiments. Each team's bots are set up before each of
+// its decisions (and put back to their defaults first).
+function parseOver(spec: string, into: Record<string, number>, what: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const kv of spec.split(",").filter(Boolean)) {
     const [k, v] = kv.split("=");
-    if (!(k in TUNE)) throw new Error(`unknown constant ${k}`);
+    if (!(k in into)) throw new Error(`unknown ${what} ${k}`);
     out[k] = Number(v);
   }
   return out;
 }
-const TUNE_OF: Record<string, Partial<typeof TUNE>> = {};
-const BASE_HARD = { ...HARD_DEFAULTS };
-const HARD_OF: Record<string, Record<string, number>> = {};
-function parseHard(spec: string): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const kv of spec.split(",").filter(Boolean)) {
-    const [k, v] = kv.split("=");
-    if (!(k in HARD_DEFAULTS)) throw new Error(`unknown setting ${k}`);
-    out[k] = Number(v);
-  }
-  return out;
-}
+type Side = { bots: Bots; tune: Record<string, number>; hard: Record<string, number>; baseTune: Record<string, number>; baseHard: Record<string, number> };
+const SIDE: Record<string, Side> = {};
 
 type Stats = {
   decisions: number;
@@ -108,11 +115,14 @@ function playGame(seed: number, nsLevel: BotLevel, ewLevel: BotLevel, tagNS: str
     } else {
       for (const seat of SEATS as readonly Seat[]) {
         const ns = teamOf(seat) === "NS";
-        Object.assign(TUNE, BASE_TUNE, TUNE_OF[ns ? tagNS : tagEW]);
-        Object.assign(HARD_DEFAULTS, BASE_HARD, HARD_OF[ns ? tagNS : tagEW]);
+        const side = SIDE[ns ? tagNS : tagEW];
+        Object.assign(side.bots.TUNE, side.baseTune, side.tune);
+        Object.assign(side.bots.HARD, side.baseHard, side.hard);
         const t0 = performance.now();
         const lv: string = ns ? nsLevel : ewLevel;
-        const r = lv.includes("=") ? pickActionWithSkill(s, seat, parseSkill(lv)) : pickActionAtLevel(s, seat, lv as BotLevel);
+        const r = lv.includes("=")
+          ? side.bots.h.pickActionWithSkill(s, seat, parseSkill(lv))
+          : side.bots.h.pickActionAtLevel(s, seat, lv as BotLevel);
         if (!r || (r.action.type !== "BID" && r.action.type !== "PLAY_CARD")) continue;
         const dt = performance.now() - t0;
         const k = st(ns ? tagNS : tagEW);
@@ -133,19 +143,31 @@ function playGame(seed: number, nsLevel: BotLevel, ewLevel: BotLevel, tagNS: str
 
 const tagA = `A:${A}`;
 const tagB = `B:${B}`;
-TUNE_OF[tagA] = parseTune(arg("ta", ""));
-TUNE_OF[tagB] = parseTune(arg("tb", ""));
-HARD_OF[tagA] = parseHard(arg("ha", ""));
-HARD_OF[tagB] = parseHard(arg("hb", ""));
+
+async function main() {
+for (const [tag, dir, ta, ha] of [[tagA, arg("adir", ""), arg("ta", ""), arg("ha", "")], [tagB, arg("bdir", ""), arg("tb", ""), arg("hb", "")]]) {
+  const bots = await botsFrom(dir);
+  SIDE[tag] = {
+    bots,
+    tune: parseOver(ta, bots.TUNE, "constant"),
+    hard: parseOver(ha, bots.HARD, "setting"),
+    baseTune: { ...bots.TUNE },
+    baseHard: { ...bots.HARD },
+  };
+}
 let winsA = 0;
 let winsB = 0;
 const t0 = Date.now();
 const maxHands = HANDS > 0 ? HANDS : Infinity;
 const rounds = GAMES;
+const perRound: number[] = []; // A's net points a hand, per round
 for (let g = 0; g < rounds; g++) {
   const seed = (SEED * 1000003 + g * 7919) >>> 0;
+  const p0 = st(tagA).handPoints;
+  const h0 = st(tagA).hands;
   const w1 = playGame(seed, A, B, tagA, tagB, maxHands); // A is North/South
   const w2 = playGame(seed, B, A, tagB, tagA, maxHands); // same cards, seats swapped
+  perRound.push((st(tagA).handPoints - p0) / Math.max(1, st(tagA).hands - h0));
   if (w1 === "NS") winsA++;
   else if (w1 === "EW") winsB++;
   if (w2 === "EW") winsA++;
@@ -165,9 +187,22 @@ const line = (tag: string) => {
   ].join("  ");
 };
 const total = winsA + winsB;
+const pa = winsA / Math.max(1, total);
+const half = 1.96 * Math.sqrt((pa * (1 - pa)) / Math.max(1, total));
+const n = perRound.length;
+const mean = perRound.reduce((x, y) => x + y, 0) / Math.max(1, n);
+const sd = Math.sqrt(perRound.reduce((x, y) => x + (y - mean) * (y - mean), 0) / Math.max(1, n - 1));
+const ci = (1.96 * sd) / Math.sqrt(Math.max(1, n));
 console.log(
   `${A} vs ${B}, to ${TARGET}, seed ${SEED}: ${st(tagA).hands} hands in ${secs.toFixed(1)}s` +
-    (total ? `  |  games ${winsA}-${winsB}  (${A} wins ${((100 * winsA) / total).toFixed(1)}%)` : ""),
+    (total
+      ? `  |  games ${winsA}-${winsB}  (A wins ${(100 * pa).toFixed(1)}% ± ${(100 * half).toFixed(1)})`
+      : "") +
+    `  |  A net/hand ${mean >= 0 ? "+" : ""}${mean.toFixed(3)} ± ${ci.toFixed(3)} over ${n} rounds`,
 );
 console.log(line(tagA));
 console.log(line(tagB));
+}
+
+// Exit explicitly: a module imported from another checkout (--dir) keeps vite-node watching.
+main().then(() => process.exit(0));

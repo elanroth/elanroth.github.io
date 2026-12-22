@@ -16,6 +16,12 @@ import {
 } from "./sim";
 import { type BidView, sampleWorld, unseenCards } from "./observe";
 import { type BidCtx, type Why, TUNE, dealerFor, dominatedLead, estimateSuit, mediumBid, mediumCard } from "./medium";
+import { WIN_BONUS, exactNodes, exactValue, exactValues } from "./exact";
+
+function gcd(a: number, b: number): number {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
 
 export type HardOpts = {
   worlds: number; // imagined deals per card decision
@@ -24,11 +30,38 @@ export type HardOpts = {
   // A higher call must look this much better than a lower one. Picking the
   // best of several noisy averages flatters the winner, so some caution pays.
   bidMargin: number;
+  // Each play-forward hands over to exact search once this few cards remain
+  // (0: play every play-forward out with the counting rules to the end).
+  rolloutExact: number;
+  // A small nudge towards the counting bot's own card settles near-ties.
+  prior: number;
+  // Between exactAt and blendAt cards left, a card's worth mixes the
+  // play-forward with exact search of the same imagined deals: `blend` of it
+  // is the exact value. The two err in opposite ways (the play-forward plays
+  // the rest of the hand only as well as the counting rules do; exact search
+  // lets everyone see every card), and the mix measured better than either.
+  blendAt: number;
+  blend: number;
+  // Exact search stops for this decision after this many positions (about
+  // 7,000 a millisecond on a laptop); the remaining deals are only played
+  // forward. A count, not a clock, so the same position always gets the same
+  // answer.
+  blendNodes: number;
 };
-export const HARD_DEFAULTS: HardOpts = { worlds: 80, bidWorlds: 96, exactAt: 13, bidMargin: 0.03 };
+export const HARD_DEFAULTS: HardOpts = {
+  worlds: 80,
+  bidWorlds: 96,
+  exactAt: 13,
+  bidMargin: 0.03,
+  rolloutExact: 0,
+  prior: 0.03,
+  blendAt: 20,
+  blend: 0.5,
+  blendNodes: 300_000,
+};
 
 // Winning the game outright is worth more than the points that got you there.
-const WIN = 6;
+const WIN = WIN_BONUS;
 
 function utility(s: Sim, team: number): number {
   const r = result(s);
@@ -40,19 +73,29 @@ function utility(s: Sim, team: number): number {
   );
 }
 
-function rollout(s: Sim): void {
+function cardsLeft(s: Sim): number {
+  return s.left[0] + s.left[1] + s.left[2] + s.left[3];
+}
+
+// Play the hand out with the counting rules in every seat (each seat sees only
+// its own cards, so the play-forward does not cheat), handing over to exact
+// search for the last `exactFrom` cards if that is set. Returns the value for
+// `team`.
+function rollout(s: Sim, team: number, exactFrom: number): number {
   while (!handOver(s)) {
+    if (exactFrom > 0 && s.trump >= 0 && cardsLeft(s) <= exactFrom) return exactValue(s, team);
     const seat = turnOf(s);
     play(s, seat, mediumCard(s, seat));
   }
+  return utility(s, team);
 }
 
+const legalScratch = new Int32Array(4);
 function movesOf(s: Sim, seat: number): number[] {
-  const m = new Int32Array(4);
-  legalMasks(s, seat, m);
+  legalMasks(s, seat, legalScratch);
   const out: number[] = [];
   for (let x = 0; x < 4; x++) {
-    let mask = m[x];
+    let mask = legalScratch[x];
     while (mask) {
       const r = loBit(mask);
       mask &= mask - 1;
@@ -60,33 +103,6 @@ function movesOf(s: Sim, seat: number): number[] {
     }
   }
   return out;
-}
-
-// Exact search of an imagined deal (everyone's cards known): my side picks its
-// best card, the other side picks theirs, to the end of the hand.
-function solve(s: Sim, team: number, alpha: number, beta: number): number {
-  if (handOver(s)) return utility(s, team);
-  const seat = turnOf(s);
-  const moves = movesOf(s, seat);
-  const maximizing = (seat & 1) === team;
-  let best = maximizing ? -Infinity : Infinity;
-  // Backwards through movesOf (suit by suit, low to high): high cards of each
-  // suit come first, suits in reverse index order. Not a true "highest first"
-  // ordering; sorting by trick strength might prune sooner.
-  for (let i = moves.length - 1; i >= 0; i--) {
-    const c = cloneSim(s);
-    play(c, seat, moves[i]);
-    const v = solve(c, team, alpha, beta);
-    if (maximizing) {
-      if (v > best) best = v;
-      if (best > alpha) alpha = best;
-    } else {
-      if (v < best) best = v;
-      if (best < beta) beta = best;
-    }
-    if (alpha >= beta) break;
-  }
-  return best;
 }
 
 // `deals`: look ahead in these positions (every hand filled in, e.g. the
@@ -112,24 +128,42 @@ export function hardCard(
   }
   const team = me & 1;
   const prior = mediumCard(obs, me);
-  const left = obs.left[0] + obs.left[1] + obs.left[2] + obs.left[3];
-  const exact = left <= opts.exactAt;
+  // Exact search of each imagined deal (exact.ts, every hand face up) once few
+  // enough cards remain; before that, play forward with the counting rules.
+  const exact = obs.trump >= 0 && cardsLeft(obs) <= opts.exactAt;
+  const blend = !exact && obs.trump >= 0 && cardsLeft(obs) <= opts.blendAt ? opts.blend : 0;
   const pool = unseenCards(obs, me);
-  const sums = new Float64Array(moves.length);
+  const sums = new Float64Array(moves.length); // play-forward (or, when exact, exact) values
+  const dd = new Float64Array(moves.length); // exact values, for the blend
+  const vals = new Int32Array(moves.length);
   const given = deals && deals.length > 0 ? deals : null;
   const W = given ? Math.min(opts.worlds, given.length) : opts.worlds;
+  // Visit the deals in a spread-out order, so that if exact search runs out of
+  // budget the deals it did search are not all from one end of the list
+  // (likely deals come in runs from the same random walk).
+  let stride = 37;
+  while (gcd(stride, W) !== 1) stride++;
+  let searched = 0;
+  let spent = 0;
 
-  for (let w = 0; w < W; w++) {
+  for (let k = 0; k < W; k++) {
+    const w = (k * stride) % W;
     const world = given ? given[Math.floor((w * given.length) / W)] : sampleWorld(obs, me, rand, pool);
+    if (exact) {
+      exactValues(world, team, moves, vals);
+      for (let i = 0; i < moves.length; i++) sums[i] += vals[i];
+      continue;
+    }
+    if (blend > 0 && spent < opts.blendNodes) {
+      exactValues(world, team, moves, vals);
+      spent += exactNodes();
+      searched++;
+      for (let i = 0; i < moves.length; i++) dd[i] += vals[i];
+    }
     for (let i = 0; i < moves.length; i++) {
       const s = cloneSim(world);
       play(s, me, moves[i]);
-      if (exact) {
-        sums[i] += solve(s, team, -Infinity, Infinity);
-      } else {
-        rollout(s);
-        sums[i] += utility(s, team);
-      }
+      sums[i] += rollout(s, team, opts.rolloutExact);
     }
   }
 
@@ -137,8 +171,8 @@ export function hardCard(
   let bv = -Infinity;
   let second = -Infinity;
   for (let i = 0; i < moves.length; i++) {
-    // A small nudge towards the rule-of-thumb card settles near-ties sensibly.
-    const v = sums[i] / W + (moves[i] === prior ? 0.03 : 0);
+    const mean = searched > 0 ? (1 - blend) * (sums[i] / W) + blend * (dd[i] / searched) : sums[i] / W;
+    const v = mean + (moves[i] === prior ? opts.prior : 0);
     if (v > bv) {
       second = bv;
       bv = v;
@@ -148,7 +182,11 @@ export function hardCard(
     }
   }
   if (why) {
-    const how = exact ? "searched every line" : "played ahead";
+    const how = exact
+      ? "searched every line"
+      : searched > 0
+        ? `played ahead${searched < W ? ` (and searched ${searched})` : " and searched"}`
+        : "played ahead";
     const margin = second > -Infinity ? `, ${(bv - second).toFixed(2)} better than the next card` : "";
     const trump = obs.trump < 0 ? ` (makes ${suitGlyph((moves[bi] / 13) | 0)} trump)` : "";
     why.reason = `${how} in ${W} ${given ? "likely" : "possible"} deals: ${cardText(moves[bi])}${trump}${margin}`;
@@ -171,7 +209,10 @@ function playHand(world: Sim, pitcher: number, forceSuit: number): Sim {
   s.pitcher = pitcher;
   s.leader = pitcher;
   play(s, pitcher, mediumCard(s, pitcher, undefined, forceSuit));
-  rollout(s);
+  while (!handOver(s)) {
+    const seat = turnOf(s);
+    play(s, seat, mediumCard(s, seat));
+  }
   return s;
 }
 
