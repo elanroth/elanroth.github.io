@@ -19,7 +19,7 @@ import {
 export const TUNE = {
   pip: 0.035, // one Game pip, in points
   lead: 0.04, // having the lead next trick
-  bossTrump: 0.4, // keeping the highest outstanding trump (was 0.32)
+  bossTrump: 0.4, // keeping the highest outstanding trump (was 0.32: +0.008 a hand)
   bossTrumpNoOpp: 0.2, // ... once opponents are out of trump
   trump: 0.08, // keeping any other trump
   trumpPerRank: 0.012,
@@ -56,17 +56,25 @@ export const TUNE = {
   block: 1.5, // extra for keeping the pitch from opponents who could go out
   jackPatience: 1, // 1: don't cash a Jack that a higher trump may still catch
   topFirst: 1, // 1: never offer a lead that another card of the suit beats (see dominatedLead)
+  // ---- added 2026-12-21 after a reported blunder (EXECPLAN §8); each was
+  // measured at level 7 against the setting before it, 16,000 games to 21 ----
   // A trump that may be Low is still a trump: keeping it can win a trick later
   // as well as Low. 1 adds the ordinary worth of a trump to its Low worth; 0 is
   // the old pricing, which let a lone small trump go for less than a king.
+  // (No measurable effect on its own; kept because 0 is plainly wrong.)
   lowRuff: 1,
-  tenHold: 0, // keeping a ten that a higher card can still beat
+  // A trump that neither wins the trick nor gives up Low is thrown away; this
+  // is charged on top of hold(), which prices a trump as if it will always be
+  // well used later. 0.3: +0.02 points a hand against 0.
+  wasteTrump: 0.3,
+  tenHold: 0, // keeping a ten that a higher card can still beat (was -0.08: +0.01 a hand)
   // How likely I am to bring home my own Low, and an unguarded Jack, if I keep
-  // it for later: a base plus a step per other trump in hand.
-  lowSave: 0.6, // was 0.35: 52% of 16,000 games against it (see EXECPLAN)
+  // it for later: a base plus a step per other trump in hand. lowSave was 0.35,
+  // which made leading the likely Low into a trick the other side could take
+  // look cheap: 0.6 won 52.3% of games against it, +0.05 points a hand.
+  lowSave: 0.6,
   lowSavePer: 0.1,
-  jackSave: 0.45,
-  wasteTrump: 0.3, // extra cost of throwing a trump that neither wins the trick nor gives up Low
+  jackSave: 0.45, // was 0.35: +0.007 a hand
 };
 
 const scratchLegal = new Int32Array(4);

@@ -3,10 +3,14 @@
 // It can't see the other hands, so it imagines them: it deals the unseen cards
 // at random many times (respecting what each player has shown), plays every
 // one of its options forward in each imagined deal, and picks the option that
-// does best on average. Early in a hand the play-forward uses the Medium bot
-// for all four seats; for the last three tricks it searches every line of play
-// exactly. Bids are chosen the same way, by playing out the auction and the
-// hand for each possible bid.
+// does best on average. The play-forward uses the Medium bot for all four
+// seats, each seeing only its own cards. From the second trick on (20 cards
+// left) each imagined deal is also searched exactly (exact.ts, every hand face
+// up), and a card's worth is half of each: the play-forward plays the rest of
+// the hand only as well as the Medium rules do, exact search lets everyone see
+// every card, and the mix measured better than the play-forward alone. For
+// the last three tricks it only searches exactly. Bids are chosen by playing
+// out the auction and the hand for each possible bid.
 //
 // (This is "determinized Monte Carlo" search, the standard approach for
 // trick-taking games with hidden cards.)
