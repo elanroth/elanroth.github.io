@@ -43,8 +43,8 @@ async function botsFrom(dir: string): Promise<Bots> {
   return { h, TUNE: m.TUNE, HARD: k.HARD_DEFAULTS };
 }
 
-const A = arg("a", "medium") as BotLevel;
-const B = arg("b", "easy") as BotLevel;
+const A = arg("a", "medium") as unknown as BotLevel; // a level, an old name or a skill spec; asBotLevel reads it
+const B = arg("b", "easy") as unknown as BotLevel;
 const GAMES = Number(arg("games", "100"));
 const TARGET = Number(arg("target", "21")) as 7 | 11 | 21;
 const SEED = Number(arg("seed", "1"));
@@ -119,10 +119,10 @@ function playGame(seed: number, nsLevel: BotLevel, ewLevel: BotLevel, tagNS: str
         Object.assign(side.bots.TUNE, side.baseTune, side.tune);
         Object.assign(side.bots.HARD, side.baseHard, side.hard);
         const t0 = performance.now();
-        const lv: string = ns ? nsLevel : ewLevel;
+        const lv = String(ns ? nsLevel : ewLevel);
         const r = lv.includes("=")
           ? side.bots.h.pickActionWithSkill(s, seat, parseSkill(lv))
-          : side.bots.h.pickActionAtLevel(s, seat, lv as BotLevel);
+          : side.bots.h.pickActionAtLevel(s, seat, lv as unknown as BotLevel);
         if (!r || (r.action.type !== "BID" && r.action.type !== "PLAY_CARD")) continue;
         const dt = performance.now() - t0;
         const k = st(ns ? tagNS : tagEW);
