@@ -89,6 +89,8 @@
             "hilojack:e2e": "node scripts/hilojack-multiclient.mjs",
             "hilojack:botlab": "vite-node scripts/hilojack-botlab.ts --",
             "hilojack:solverlab": "vite-node scripts/hilojack-solverlab.ts --",
+            "hilojack:blunders": "vite-node scripts/hilojack-blunders.ts --",
+            "hilojack:timing": "vite-node scripts/hilojack-timing.ts --",
             "private": "tsx scripts/private.ts"
       }
 }
