@@ -161,7 +161,7 @@ export function PracticeApp() {
         skin={skin}
         setSkin={setSkin}
         logger={game.logger}
-        logFilename={`hilojack-practice-${game.seed}.json`}
+        logFilename={`hilojack-${game.recordId}.json`}
         onExit={() => window.location.assign(HLJ_HREF.menu)}
         panel={
           <>
@@ -213,9 +213,14 @@ export function PracticeApp() {
         {!game.autoFinish && !compact && (
           <div className="text-[10px] opacity-60">Space / Enter: next trick or hand</div>
         )}
-        <a href={HLJ_HREF.lobby} className={`${small} underline opacity-80 hover:opacity-100`}>
-          Lobby →
-        </a>
+        <div className={`flex flex-wrap ${compact ? "gap-4" : "gap-3"}`}>
+          <a href={HLJ_HREF.history} className={`${small} underline opacity-80 hover:opacity-100 ${compact ? "py-2" : ""}`} data-testid="hlj-past-games-link">
+            Past games →
+          </a>
+          <a href={HLJ_HREF.lobby} className={`${small} underline opacity-80 hover:opacity-100 ${compact ? "py-2" : ""}`}>
+            Lobby →
+          </a>
+        </div>
           </>
         }
       />

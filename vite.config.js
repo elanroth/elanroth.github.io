@@ -2,9 +2,26 @@
   import { defineConfig } from 'vite';
   import react from '@vitejs/plugin-react-swc';
   import path from 'path';
+  import { execSync } from 'child_process';
+
+  // Which build a saved Hi-Lo-Jack game was played on: short commit + build time.
+  function buildStamp() {
+    let sha = (process.env.GITHUB_SHA || '').slice(0, 7);
+    if (!sha) {
+      try {
+        sha = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+      } catch {
+        sha = 'dev';
+      }
+    }
+    return `${sha} ${new Date().toISOString().slice(0, 16)}Z`;
+  }
 
   export default defineConfig({
     plugins: [react()],
+    define: {
+      __HLJ_BUILD__: JSON.stringify(buildStamp()),
+    },
 
     base: "/",
     resolve: {
