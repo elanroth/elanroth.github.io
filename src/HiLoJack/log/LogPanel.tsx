@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { GameLogger, LogEntry } from "./logger";
 import { formatEntry, type ClientLog, type ClientLogEntry } from "./clientLog";
 
-const KIND_COLOR: Record<LogEntry["kind"], string> = {
+export const KIND_COLOR: Record<LogEntry["kind"], string> = {
   info: "#a1a1aa",
   deal: "#93c5fd",
   bid: "#c4b5fd",

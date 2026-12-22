@@ -19,7 +19,7 @@ import {
 export const TUNE = {
   pip: 0.035, // one Game pip, in points
   lead: 0.04, // having the lead next trick
-  bossTrump: 0.32, // keeping the highest outstanding trump
+  bossTrump: 0.4, // keeping the highest outstanding trump (was 0.32: +0.008 a hand)
   bossTrumpNoOpp: 0.2, // ... once opponents are out of trump
   trump: 0.08, // keeping any other trump
   trumpPerRank: 0.012,
@@ -56,6 +56,25 @@ export const TUNE = {
   block: 1.5, // extra for keeping the pitch from opponents who could go out
   jackPatience: 1, // 1: don't cash a Jack that a higher trump may still catch
   topFirst: 1, // 1: never offer a lead that another card of the suit beats (see dominatedLead)
+  // ---- added 2026-12-21 after a reported blunder (EXECPLAN §8); each was
+  // measured at level 7 against the setting before it, 16,000 games to 21 ----
+  // A trump that may be Low is still a trump: keeping it can win a trick later
+  // as well as Low. 1 adds the ordinary worth of a trump to its Low worth; 0 is
+  // the old pricing, which let a lone small trump go for less than a king.
+  // (No measurable effect on its own; kept because 0 is plainly wrong.)
+  lowRuff: 1,
+  // A trump that neither wins the trick nor gives up Low is thrown away; this
+  // is charged on top of hold(), which prices a trump as if it will always be
+  // well used later. 0.3: +0.02 points a hand against 0.
+  wasteTrump: 0.3,
+  tenHold: 0, // keeping a ten that a higher card can still beat (was -0.08: +0.01 a hand)
+  // How likely I am to bring home my own Low, and an unguarded Jack, if I keep
+  // it for later: a base plus a step per other trump in hand. lowSave was 0.35,
+  // which made leading the likely Low into a trick the other side could take
+  // look cheap: 0.6 won 52.3% of games against it, +0.05 points a hand.
+  lowSave: 0.6,
+  lowSavePer: 0.1,
+  jackSave: 0.45, // was 0.35: +0.007 a hand
 };
 
 const scratchLegal = new Int32Array(4);
@@ -487,42 +506,52 @@ export function mediumCard(s: Sim, me: number, why?: Why, forceSuit = -1): numbe
     return Math.pow(1 - q, popcount(unseen[T] & below(rank)));
   };
 
-  // What keeping this card is worth for the rest of the hand.
-  const hold = (card: number): number => {
-    if (cardsInHand <= 1) return 0;
+  // What keeping a plain (non-trump) card is worth for the rest of the hand.
+  const holdSide = (card: number): number => {
     const suit = (card / 13) | 0;
     const r = card % 13;
-    if (suit === T) {
-      const boss = (unseen[T] & above(r)) === 0;
-      if (r === R_JACK) {
-        let save = boss ? 0.92 : Math.min(0.9, 0.35 + 0.12 * (nT - 1) + (myT >> (R_JACK + 1) ? 0.15 : 0));
-        if (!boss && TUNE.jackPatience) {
-          // If neither opponent holds a higher trump the Jack is safe whenever
-          // it is played, so waiting can only do better than playing it now.
-          const up = unseen[T] & above(r);
-          const safe = (1 - pAny(s, o1, up, T)) * (1 - pAny(s, o2, up, T));
-          save = Math.max(save, safe + (1 - safe) * 0.3);
-        }
-        return 2 * save - 1;
-      }
-      if (r === myLowT) {
-        const pl = pIsLow(r, s.loRank);
-        if (pl > 0) {
-          const save = boss ? 0.92 : Math.min(0.9, 0.35 + 0.1 * (nT - 1));
-          return (2 * save - 1) * pl + 0.05;
-        }
-      }
-      if (boss) return oppsMayTrump ? TUNE.bossTrump : TUNE.bossTrumpNoOpp;
-      return TUNE.trump + TUNE.trumpPerRank * r + (r === R_TEN ? 0.05 : 0);
-    }
     const boss = (unseen[suit] & above(r)) === 0;
     let v: number;
-    if (r === R_TEN) v = boss ? 0.1 : -0.08;
+    if (r === R_TEN) v = boss ? 0.1 : TUNE.tenHold;
     else if (boss && r >= R_JACK) v = (0.1 + PIPS[r] * TUNE.pip * 0.5) * (oppsMayTrump ? 0.6 : 1);
     else v = 0.004 * r + PIPS[r] * TUNE.pip * 0.3;
     // Throwing a singleton opens a suit I can then trump or discard on.
     if (nT > 0 && popcount(h[b + suit]) === 1 && !boss) v -= 0.03;
     return v;
+  };
+  // What keeping this card is worth for the rest of the hand.
+  const hold = (card: number): number => {
+    if (cardsInHand <= 1) return 0;
+    const suit = (card / 13) | 0;
+    const r = card % 13;
+    if (suit !== T) return holdSide(card);
+    const boss = (unseen[T] & above(r)) === 0;
+    if (r === R_JACK) {
+      let save = boss
+        ? 0.92
+        : Math.min(0.9, TUNE.jackSave + 0.12 * (nT - 1) + (myT >> (R_JACK + 1) ? 0.15 : 0));
+      if (!boss && TUNE.jackPatience) {
+        // If neither opponent holds a higher trump the Jack is safe whenever
+        // it is played, so waiting can only do better than playing it now.
+        const up = unseen[T] & above(r);
+        const safe = (1 - pAny(s, o1, up, T)) * (1 - pAny(s, o2, up, T));
+        save = Math.max(save, safe + (1 - safe) * 0.3);
+      }
+      return 2 * save - 1;
+    }
+    const plain = boss
+      ? oppsMayTrump
+        ? TUNE.bossTrump
+        : TUNE.bossTrumpNoOpp
+      : TUNE.trump + TUNE.trumpPerRank * r + (r === R_TEN ? 0.05 : 0);
+    if (r === myLowT) {
+      const pl = pIsLow(r, s.loRank);
+      if (pl > 0) {
+        const save = boss ? 0.92 : Math.min(0.9, TUNE.lowSave + TUNE.lowSavePer * (nT - 1));
+        return (2 * save - 1) * pl + (TUNE.lowRuff ? plain : 0.05);
+      }
+    }
+    return plain;
   };
 
   let bestCard = -1;
@@ -645,7 +674,11 @@ export function mediumCard(s: Sim, me: number, why?: Why, forceSuit = -1): numbe
       } else {
         pWe = partnerAfter ? 0.7 * pBeatBy(s, partner, winCard, lead, T, 1) : 0;
       }
-      const score = (2 * pWe - 1) * V + TUNE.lead * pWe - hold(card);
+      let score = (2 * pWe - 1) * V + TUNE.lead * pWe - hold(card);
+      // A trump that neither wins this trick nor gives up Low is thrown away:
+      // keeping it can win a later trick. Charge for that beyond hold(), which
+      // prices a trump as if it would always be played well later.
+      if (isT && !wins && r !== R_JACK && lowVal === 0) score -= TUNE.wasteTrump;
       if (score > bestScore + 1e-9) {
         bestScore = score;
         bestCard = card;

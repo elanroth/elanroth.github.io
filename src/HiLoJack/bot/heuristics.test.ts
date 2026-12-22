@@ -364,7 +364,7 @@ describe("pickCard: more strategic scenarios", () => {
     expect(pick).toEqual(c("S", 2));
   });
 
-  it("following with NO lead suit + has trump but cannot beat the current best trump: dumps lowest", () => {
+  it("following with NO lead suit + has trump but cannot beat the current best trump: dumps the lowest plain card, not the trump", () => {
     // Opponent already played a high trump. Our small trump can't beat it.
     const s = craftPlayingState2({
       hands: {
@@ -377,10 +377,11 @@ describe("pickCard: more strategic scenarios", () => {
       ],
     });
     // E is in 3rd position. Opponent W is currently winning with S(K). E's S(2)
-    // can't beat S(K). So the bot can't win the trick and dumps the lowest legal
-    // card. S(2) has the lowest rankValue (0) in the hand, so the bot plays it.
+    // can't beat S(K). So the bot can't win the trick and dumps its cheapest
+    // card: a small plain card, never the trump (which may still win a trick
+    // later, or be Low). Hearts and diamonds tie at 4; hand order decides.
     const pick = pickCard(s, "E");
-    expect(pick).toEqual(c("S", 2));
+    expect(pick).toEqual(c("H", 4));
   });
 
   it("leading a later trick prefers HIGHEST trump (pulling trumps)", () => {

@@ -116,8 +116,20 @@ export function pickCard(state: GameState, seat: Seat): Card {
   return pickCardWithReason(state, seat).pick;
 }
 
-function lowest(cards: Card[]): Card {
-  return [...cards].sort((a, b) => rankValue(a.rank) - rankValue(b.rank))[0];
+// The card to part with when a card is only being given away: a plain card
+// before a trump (a trump can still win a trick later), and among those the
+// lowest, with a ten counted above the ace (a ten is worth the most toward
+// Game) and the Jack of trump above every other trump (it is a point itself).
+// No player who knows the rules throws a small trump or a ten under a trick
+// that is already lost while a small plain card is there to throw instead.
+function throwOrder(c: Card, trump: Suit | null): number {
+  const v = c.rank === 10 ? 12.5 : rankValue(c.rank);
+  if (c.suit !== trump) return v;
+  return 100 + (c.rank === "J" ? 12.5 : v);
+}
+
+function cheapest(cards: Card[], trump: Suit | null): Card {
+  return [...cards].sort((a, b) => throwOrder(a, trump) - throwOrder(b, trump))[0];
 }
 
 // How a follow card relates to the trick: following, trumping in, or sluffing.
@@ -166,7 +178,7 @@ export function pickCardWithReason(state: GameState, seat: Seat): Reasoned<Card>
       const pick = [...myTrumps].sort((a, b) => rankValue(b.rank) - rankValue(a.rank))[0];
       return { pick, reason: `lead highest trump to pull trumps${only}` };
     }
-    return { pick: lowest(legal), reason: `no trump left, lead lowest${only}` };
+    return { pick: cheapest(legal, trump), reason: `no trump left, lead lowest${only}` };
   }
 
   // 2) Following: check who's currently winning the trick
@@ -174,9 +186,9 @@ export function pickCardWithReason(state: GameState, seat: Seat): Reasoned<Card>
   const current = currentWinnerOfPartial(trick, trump);
   const winningCard = current ? trick.find((p) => p.seat === current.seat)?.card : undefined;
 
-  // If partner is currently winning, dump the lowest legal card (don't overtake them)
+  // If partner is currently winning, dump the cheapest legal card (don't overtake them)
   if (current && teamOf(current.seat) === teamOf(seat)) {
-    const pick = lowest(legal);
+    const pick = cheapest(legal, trump);
     return {
       pick,
       reason: `${followKind(pick, leadSuit, trump)}, lowest — partner winning${only}`,
@@ -199,7 +211,7 @@ export function pickCardWithReason(state: GameState, seat: Seat): Reasoned<Card>
       reason: `${followKind(pick, leadSuit, trump)}, lowest winner${beat}${only}`,
     };
   }
-  const pick = lowest(legal);
+  const pick = cheapest(legal, trump);
   const vs = winningCard ? `can't beat ${cardStr(winningCard)}` : "can't win";
   return { pick, reason: `${followKind(pick, leadSuit, trump)}, lowest — ${vs}${only}` };
 }

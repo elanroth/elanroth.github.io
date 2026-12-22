@@ -23,14 +23,18 @@ import { GameChrome } from "./view/GameChrome";
 import { RevealFooter, RevealView, useHandReveal } from "./view/reveal/HandReveal";
 import { useForgeTheme } from "./view/forgeTheme";
 import { useViewport } from "./view/shared/useViewport";
+import { bootHistory } from "./history";
+import { PastGames } from "./history/PastGames";
+import { useOnlineHistory } from "./history/useOnlineHistory";
 
-type Mode = "menu" | "practice" | "online" | "dev";
+type Mode = "menu" | "practice" | "online" | "dev" | "history";
 
 function modeFromUrl(): Mode {
   if (typeof window === "undefined") return "menu";
   const q = new URLSearchParams(window.location.search);
   if (q.get("hjdev") === "1") return "dev";
   if (q.get("lobby") === "1") return "online";
+  if (q.get("history") === "1") return "history";
   // ?seed= links (a particular practice deal) predate the start screen.
   if (q.get("solo") === "1" || q.has("seed")) return "practice";
   return "menu";
@@ -40,6 +44,7 @@ function modeFromUrl(): Mode {
 //   ?tab=hilojack&full=1            → start screen: Single player or Lobby
 //   ?tab=hilojack&full=1&solo=1     → single player (you vs 3 bots, on this device)
 //   ?tab=hilojack&full=1&lobby=1    → the lobby: one shared online table (Firebase)
+//   ?tab=hilojack&full=1&history=1  → Past games (&game=<id> opens one)
 //   ?tab=hilojack&full=1&hjdev=1    → fixture view with phase switcher
 // Makes "Add to Home Screen" on a phone behave like an app: the icon is named
 // Hi-Lo-Jack and opens full-screen at this URL (no browser bars).
@@ -70,7 +75,12 @@ function useHomeScreenApp() {
 export function HiLoJackApp() {
   const mode = useMemo(modeFromUrl, []);
   useHomeScreenApp();
+  // Saved games: keep the game in progress and upload what is not uploaded yet.
+  useEffect(() => {
+    if (mode !== "dev") bootHistory();
+  }, [mode]);
   if (mode === "dev") return <DevApp />;
+  if (mode === "history") return <PastGames />;
   if (mode === "online") return <OnlineApp />;
   if (mode === "practice") return <PracticeApp />;
   return <StartMenu />;
@@ -115,6 +125,8 @@ function OnlineApp() {
     [gameId, state.players],
   );
   useBotDriver(game, botSeats);
+  // Past games lists the lobby games this device sat in, too.
+  useOnlineHistory(gameId, localSeat, nick.trim(), state, botSeats.size > 0);
 
   // Remember our seat; if a bot covered for us while we were away, take it back.
   useEffect(() => {

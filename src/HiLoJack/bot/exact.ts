@@ -17,6 +17,9 @@
 //  - cards that are interchangeable are tried once (two small cards of a suit
 //    with nothing between them in any hand or on the table);
 //  - likely-good cards are tried first, so poor lines are cut early;
+//  - a position reached again at the start of a trick (same cards in the same
+//    hands, same tally so far) is looked up, not searched again (transposition
+//    table); 3 to 6 times faster from the first two tricks;
 //  - High never needs working out: the highest trump in play always wins its
 //    own trick, so it belongs to its holder's side from the start.
 
@@ -47,12 +50,16 @@ let tricksP = 0;
 let done = 0;
 
 export let nodes = 0; // cards tried in the last call (for timing and tests)
+export function exactNodes(): number {
+  return nodes;
+}
 
 function lowest(m: number): number {
   return 31 - Math.clz32(m & -m);
 }
 
 function setup(s: Sim, trump: number, team: number): void {
+  ttGen++; // forget the table: values depend on everything set here
   for (let i = 0; i < 16; i++) H[i] = s.hands[i];
   T = trump;
   P = s.pitcher & 1;
@@ -140,7 +147,7 @@ function terminal(): number {
   }
   let v = dp - dOpp;
   if (made && SCORE_P + dp >= TARGET) v += WIN_BONUS;
-  return ROOT === P ? v : -v;
+  return ROOT === P ? v : 0 - v; // (0 - v, not -v: no negative zero)
 }
 
 function power(card: number, lead: number): number {
@@ -271,26 +278,89 @@ function after(n: number, c0: number, c1: number, c2: number, best: number, card
   return v;
 }
 
+// Transposition table, used at the start of each trick. The same cards left
+// in the same hands, with the same leader and the same tally so far (pips,
+// who has Low, the Jack, tricks), is the same position however the earlier
+// tricks went, and a whole trick can be played in many orders. Entries hold a
+// bound (alpha-beta may stop early) and are valid for one setup() only.
+const TT_BITS = 16;
+const TT_SIZE = 1 << TT_BITS;
+const TT_K1 = new Int32Array(TT_SIZE);
+const TT_K2 = new Int32Array(TT_SIZE);
+const TT_GEN = new Int32Array(TT_SIZE);
+const TT_VAL = new Int8Array(TT_SIZE);
+const TT_FLAG = new Int8Array(TT_SIZE); // 0 exact, 1 lower bound, 2 upper bound
+let ttGen = 0;
+export let useTable = true; // for tests and timing: false searches without the table
+export function setUseTable(on: boolean): void {
+  useTable = on;
+}
+let k1 = 0;
+let k2 = 0;
+function hashPosition(): void {
+  let a = 0x811c9dc5 | 0;
+  let b = 0x01000193 | 0;
+  for (let i = 0; i < 16; i++) {
+    const h = H[i];
+    a = Math.imul(a ^ h, 0x01000193);
+    b = Math.imul(b ^ (h + i * 0x2545), 0x5bd1e995);
+    b ^= b >>> 15;
+  }
+  const tally = leader | ((pipDiff + 128) << 2) | ((loTeam + 1) << 11) | ((jackTeam + 1) << 13) | (tricksP << 15);
+  a = Math.imul(a ^ tally, 0x01000193);
+  b = Math.imul(b ^ tally, 0x5bd1e995);
+  k1 = a ^ (a >>> 16);
+  k2 = b ^ (b >>> 13);
+}
+
 function search(n: number, c0: number, c1: number, c2: number, best: number, alpha: number, beta: number): number {
+  let slot = -1;
+  let key1 = 0;
+  let key2 = 0;
+  const a0 = alpha;
+  const b0 = beta;
+  if (n === 0 && useTable) {
+    hashPosition();
+    key1 = k1;
+    key2 = k2;
+    slot = key1 & (TT_SIZE - 1);
+    if (TT_GEN[slot] === ttGen && TT_K1[slot] === key1 && TT_K2[slot] === key2) {
+      const v = TT_VAL[slot];
+      const f = TT_FLAG[slot];
+      if (f === 0) return v;
+      if (f === 1 && v >= beta) return v;
+      if (f === 2 && v <= alpha) return v;
+      if (f === 1 && v > alpha) alpha = v;
+      if (f === 2 && v < beta) beta = v;
+    }
+  }
   const seat = (leader + n) & 3;
   const off = (done * 4 + n) * 8;
   const k = gen(seat, n, c0, c1, c2, best, off);
+  let v: number;
   if ((seat & 1) === ROOT) {
-    let v = -99;
+    v = -99;
     for (let i = 0; i < k; i++) {
       const x = after(n, c0, c1, c2, best, BUF[off + i], alpha, beta);
       if (x > v) v = x;
       if (v > alpha) alpha = v;
       if (alpha >= beta) break;
     }
-    return v;
+  } else {
+    v = 99;
+    for (let i = 0; i < k; i++) {
+      const x = after(n, c0, c1, c2, best, BUF[off + i], alpha, beta);
+      if (x < v) v = x;
+      if (v < beta) beta = v;
+      if (alpha >= beta) break;
+    }
   }
-  let v = 99;
-  for (let i = 0; i < k; i++) {
-    const x = after(n, c0, c1, c2, best, BUF[off + i], alpha, beta);
-    if (x < v) v = x;
-    if (v < beta) beta = v;
-    if (alpha >= beta) break;
+  if (slot >= 0) {
+    TT_GEN[slot] = ttGen;
+    TT_K1[slot] = key1;
+    TT_K2[slot] = key2;
+    TT_VAL[slot] = v;
+    TT_FLAG[slot] = v <= a0 ? 2 : v >= b0 ? 1 : 0;
   }
   return v;
 }

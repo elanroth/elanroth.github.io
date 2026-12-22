@@ -37,6 +37,7 @@ export class GameLogger {
   private entries: LogEntry[] = [];
   private nextId = 1;
   private listeners = new Set<() => void>();
+  private entryListeners = new Set<(e: LogEntry) => void>();
   private readonly cap: number;
   private readonly storageKey?: string;
   private readonly consoleMirror: boolean;
@@ -57,6 +58,15 @@ export class GameLogger {
     this.listeners.add(fn);
     return () => {
       this.listeners.delete(fn);
+    };
+  };
+
+  // Each new entry as it is added (the saved-game recorder keeps them all,
+  // past the cap and past clear()).
+  subscribeEntries = (fn: (e: LogEntry) => void): (() => void) => {
+    this.entryListeners.add(fn);
+    return () => {
+      this.entryListeners.delete(fn);
     };
   };
 
@@ -88,6 +98,13 @@ export class GameLogger {
     const next = this.entries.concat([entry]);
     this.entries = next.length > this.cap ? next.slice(next.length - this.cap) : next;
     if (this.consoleMirror && typeof console !== "undefined") console.debug(`[HLJ] ${entry.line}`);
+    for (const fn of this.entryListeners) {
+      try {
+        fn(entry);
+      } catch {
+        /* a listener must not stop the log */
+      }
+    }
     this.changed();
     return entry;
   }

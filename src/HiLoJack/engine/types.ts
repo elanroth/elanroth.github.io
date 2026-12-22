@@ -22,7 +22,10 @@ export const BOT_LEVELS: readonly BotLevel[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] a
 // the same way (Hard: to the nearest, which is a little stronger).
 export type LegacyBotLevel = "easy" | "medium" | "hard";
 export const LEGACY_BOT_LEVEL: Record<LegacyBotLevel, BotLevel> = { easy: 1, medium: 7, hard: 10 };
-export const DEFAULT_BOT_LEVEL: BotLevel = 7;
+// A table that never picked a level gets the strongest bots. (It was 7 until
+// the look-ahead bot was fast enough on a phone; see bot/hard.ts.) Saved games
+// replay their stored actions, so changing this never changes a replay.
+export const DEFAULT_BOT_LEVEL: BotLevel = 10;
 // A level from anything stored or received: a number 1..10, or an old name.
 export function asBotLevel(x: unknown): BotLevel | null {
   if (typeof x === "number") return (BOT_LEVELS as readonly number[]).includes(x) ? (x as BotLevel) : null;
